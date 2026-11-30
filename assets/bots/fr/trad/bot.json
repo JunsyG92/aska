@@ -3,5 +3,12 @@
   "description": "Traduit en anglais, ou en français si le texte est déjà en anglais",
   "mode": "read",
   "maxMode": "read",
-  "memory": false
+  "memory": false,
+  "starters": [
+    "Traduis ce texte en anglais :",
+    "Traduis ce mail en français :"
+  ],
+  "output": {
+    "autoCopy": true
+  }
 }

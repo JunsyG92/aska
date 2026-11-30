@@ -346,7 +346,7 @@ function publicState() {
     allowAutoMode: cfg.allowAutoMode,
     commands: Object.values(cfg.commands || {}),
     // Public fields only: the personality stays in the main process.
-    bots: Object.values(bots).map((b) => ({ id: b.id, label: b.label, description: b.description, color: b.color, agent: b.agent, model: b.model, mode: b.mode, maxMode: b.maxMode, avatar: b.avatar, image: b.image, cwd: b.cwd })),
+    bots: Object.values(bots).map((b) => ({ id: b.id, label: b.label, description: b.description, color: b.color, agent: b.agent, model: b.model, mode: b.mode, maxMode: b.maxMode, avatar: b.avatar, image: b.image, cwd: b.cwd, starters: b.starters, autoCopy: b.autoCopy })),
     cwd: tilde(cwd),
     cwdIsScratch: cwd === P.workspace,
     shortcut: shortcutOk ? cfg.shortcut : null,
@@ -643,6 +643,8 @@ async function askAboutSelection() {
   showWindow();
   win.webContents.send('aska:selection', {
     quote: sel.text ? quoteSelection(sel.text) : null,
+    // The bot chosen for the selection (settings): the tab switches to it, as with "@".
+    bot: cfg.selectionBot && Object.hasOwn(bots, cfg.selectionBot) ? cfg.selectionBot : null,
     source: sel.source,
     truncated: sel.truncated,
     max: MAX_SELECTION,
@@ -693,7 +695,7 @@ async function settingsGet() {
 }
 
 async function settingsSave(patch) {
-  const v = validateSettings(patch, { agentIds: Object.keys(agents) });
+  const v = validateSettings(patch, { agentIds: Object.keys(agents), botIds: [...Object.keys(bots), ...Object.keys(offBots)] });
   if (Object.keys(v.errors).length) return { errors: v.errors };
   // The file is re-read as is, so that what the panel does not manage (agents…) is kept.
   const r = sec.readOwnedJson(P.config);
@@ -945,10 +947,14 @@ function startRun(req, loaded = []) {
     const onScreen = !!win && win.isVisible() && !hideTimer && !blurTimer && !mini && tabs.activeId === tab.id;
     if (turn.status !== 'cancel' && !onScreen && tabs.get(tab.id)) tab.unread = true;
     saveState();
+    // A bot whose answers are meant to be pasted at once (translator…): copied when it ends well.
+    const copied = !!(bot && bot.autoCopy && turn.status === 'ok' && turn.answer.trim());
+    if (copied) clipboard.writeText(turn.answer.trim());
     send({
       id,
       tabId: tab.id,
       type: 'end',
+      copied,
       turn: publicTurn(turn),
       title: thread.title,
       tabs: publicTabs(),
@@ -1307,7 +1313,7 @@ function registerIpc() {
     const r = createBot(P.bots, { label, agent: agent.id, taken });
     if (r.errors) return r;
     const values = {};
-    for (const k of ['description', 'soul', 'maxMode', 'allow', 'memoryOn']) if (fields[k] !== undefined) values[k] = fields[k];
+    for (const k of ['description', 'soul', 'maxMode', 'allow', 'memoryOn', 'starters', 'autoCopy']) if (fields[k] !== undefined) values[k] = fields[k];
     if (fields.emblem !== undefined) values.avatar = { emblem: fields.emblem };
     if (Object.keys(values).length) {
       const s = saveBot(path.join(P.bots, r.id), values, { agents, allowAutoMode: cfg.allowAutoMode });
@@ -1493,6 +1499,8 @@ function botsList() {
       soul: b.soul,
       memory: b.memoryAll || '',
       memoryOn: b.memoryOn,
+      starters: b.starters,
+      autoCopy: b.autoCopy,
       memoryPrev: fs.existsSync(path.join(b.dir, 'MEMORY.md.prev')), // one undo of "Compact"
       topics: (b.topics || []).map((tp) => ({ name: tp.name, title: tp.title, length: tp.text.length })),
       cwd: b.cwd ? tilde(b.cwd) : null,

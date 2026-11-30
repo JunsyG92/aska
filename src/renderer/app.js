@@ -332,6 +332,36 @@
       if (animate) replay(chip, 'swap');
     }
     if (agent()) input.placeholder = t(turnCount ? 'reply' : 'ask', { agent: who() });
+    syncStarters();
+  }
+
+  // Suggested first requests of the tab's bot (bot.json "starters"), in an
+  // empty tab: a click puts one in the field, Enter sends it.
+  function syncStarters() {
+    const old = thread.querySelector('.starters');
+    const b = bot();
+    const list = b && Array.isArray(b.starters) ? b.starters : [];
+    if (turnCount || running || !list.length) {
+      if (old) {
+        old.remove();
+        syncOpen();
+      }
+      return;
+    }
+    const box = el('div', 'starters');
+    box.setAttribute('aria-label', t('starters', { bot: b.label }));
+    for (const text of list) {
+      const chip = el('button', 'starter', text);
+      chip.type = 'button';
+      chip.addEventListener('click', () => {
+        setInput(text);
+        input.focus();
+      });
+      box.append(chip);
+    }
+    if (old) old.replaceWith(box);
+    else thread.append(box);
+    syncOpen(); // the result area opens to show them
   }
 
   function cycleAgent(dir) {
@@ -519,6 +549,8 @@
   }
 
   function addTurn(t, isStatic, isLast) {
+    const starters = thread.querySelector('.starters');
+    if (starters) starters.remove(); // a conversation started: no more suggestions
     const node = el('article', 'turn' + (isStatic ? ' static' : ''));
     node.style.setProperty('--agent', t.color);
     node.dataset.status = t.status;
@@ -546,6 +578,7 @@
     lastPrompt = last ? last.prompt : '';
     panel.dataset.state = 'idle';
     setStatus('');
+    syncStarters();
     syncOpen();
     scrollEnd(true);
   }
@@ -910,7 +943,7 @@
     live = null;
     setActivity('');
     panel.dataset.state = turn.status === 'ok' ? 'done' : 'error';
-    if (turn.status === 'ok') setStatus(t('status.done'), 'ok');
+    if (turn.status === 'ok') setStatus(t(ev.copied ? 'status.copied' : 'status.done'), 'ok');
     else setStatus(t(turn.status === 'cancel' ? 'status.cancelled' : 'status.failed'), 'err');
     setKeys();
     autosize();
@@ -1861,6 +1894,8 @@
     if (menuOpen) closeModelMenu();
     if (view !== 'chat' || pendingTrust) return; // unsaved settings or an approval waiting: left as is
     setMini(false);
+    // The bot chosen for the selection (settings): the tab switches to it, as with "@".
+    if (sel.bot && sel.bot !== botId && !running && bots.some((b) => b.id === sel.bot)) setBot(sel.bot, true);
     const rest = input.value.trim();
     setInput(sel.quote + '\n\n' + (rest ? rest : ''));
     input.scrollTop = input.scrollHeight;

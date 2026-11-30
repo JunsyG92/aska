@@ -3,5 +3,9 @@
   "description": "Explique simplement un texte, un concept ou un bout de code",
   "mode": "read",
   "maxMode": "read",
-  "memory": false
+  "memory": false,
+  "starters": [
+    "Explique-moi ce bout de code :",
+    "Explique ce concept simplement :"
+  ]
 }

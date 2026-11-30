@@ -3,5 +3,9 @@
   "description": "Relit du code et signale les bugs, du plus grave au moins grave",
   "mode": "read",
   "maxMode": "read",
-  "memory": true
+  "memory": true,
+  "starters": [
+    "Relis les changements non commités",
+    "Relis ce fichier :"
+  ]
 }

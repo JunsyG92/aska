@@ -7,5 +7,9 @@
     "git add",
     "git commit"
   ],
-  "memory": true
+  "memory": true,
+  "starters": [
+    "Propose un message de commit pour mes changements",
+    "Committe les changements indexés"
+  ]
 }

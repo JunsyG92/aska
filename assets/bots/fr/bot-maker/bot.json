@@ -6,5 +6,9 @@
   "avatar": {
     "emblem": "star"
   },
-  "memory": false
+  "memory": false,
+  "starters": [
+    "Crée un bot qui résume des PR GitHub",
+    "Modifie un de mes bots"
+  ]
 }

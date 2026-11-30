@@ -1206,6 +1206,11 @@ test('settings: validation of the values sent by the window', () => {
   const kb = validateSettings({ keybindings: { history: ['Ctrl+J'], copyAnswer: ['Ctrl+J'], pickDir: ['Ctrl+V'] } });
   assert.deepEqual(Object.keys(kb.errors).sort(), ['keybindings.copyAnswer', 'keybindings.pickDir']);
   assert.match(validateSettings(null).errors._, /Invalid/);
+
+  // The bot of the selection: an existing one, or none.
+  assert.deepEqual(validateSettings({ selectionBot: 'trad' }, { botIds: ['trad'] }).values, { selectionBot: 'trad' });
+  assert.deepEqual(validateSettings({ selectionBot: '' }, { botIds: ['trad'] }).values, { selectionBot: null });
+  assert.match(validateSettings({ selectionBot: 'nope' }, { botIds: ['trad'] }).errors.selectionBot, /Unknown bot/);
 });
 
 test('settings: config.json keeps the rest and only what differs from the defaults', () => {
@@ -1225,6 +1230,8 @@ test('settings: config.json keeps the rest and only what differs from the defaul
   });
   assert.deepEqual(mergeConfig({ keybindings: { history: ['Ctrl+J'] } }, { keybindings: { history: ['Ctrl+H'] } }), {}, 'no keybindings left: section removed');
   assert.deepEqual(mergeConfig(null, { shortcut: false }), { shortcut: false });
+  assert.deepEqual(mergeConfig({ selectionBot: 'trad' }, { selectionBot: null }), {}, 'no bot for the selection: the default, removed');
+  assert.deepEqual(mergeConfig({}, { selectionBot: 'trad' }), { selectionBot: 'trad' });
   // The view sends the effective values and the defaults, shortcuts as text.
   const v = settings.settingsView(loadConfig(path.join(tmp(), 'absent.json')).config);
   assert.equal(v.values.shortcut, 'Control+Alt+Space');
