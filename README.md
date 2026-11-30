@@ -266,7 +266,7 @@ Each bot is a folder in `~/.aska/bots/<id>/` (`%USERPROFILE%\.aska\bots\<id>\` o
 | `label`, `description` | name shown (24 characters) and description in the `@` list |
 | `model` | model used on its own agent (a model picked by hand holds for the tab only) |
 | `mode`, `maxMode` | starting mode and ceiling, `read` by default; `auto` needs `"allowAutoMode": true` and is never the starting mode. A bot can never change its own ceiling (`~/.aska` is out of reach of every write mode) |
-| `allow` | commands the bot may run without asking, in a writing mode: `["git add", "git commit", "gh workflow run deploy-qa.yml"]`. Each one is an exact prefix of 1 to 6 words: it allows that command with any arguments after it, nothing else (a workflow is always named). Never a shell, an interpreter, `rm`, `sudo`, `curl`, `git reset`, `gh api`, `gh pr merge`… Forced pushes and remote deletions are always denied. Claude only for now (`--allowedTools`, `--disallowedTools`); the other agents ignore it |
+| `allow` | commands the bot may run without asking, in a writing mode: `["git add", "git commit", "gh workflow run deploy-qa.yml"]`. Each one is an exact prefix of 1 to 6 words: it allows that command with any arguments after it, nothing else (a workflow is always named). Never a shell, an interpreter, `rm`, `sudo`, `curl`, `git reset`, `gh api`, `gh pr merge`… Forced pushes and remote deletions are always denied. Claude takes them all (`--allowedTools`, `--disallowedTools`). Copilot only a program and its subcommand (`git commit`, `npm test`: `--allow-tool 'shell(git commit:*)'`), the longer ones are ignored and said when the bot loads; it denies `git push --force`, `-f`, `--force-with-lease`, `--delete`, `-d`, `--mirror`, `gh api`…, but cannot deny a force or a deletion written further in (`git push origin --delete x`, `git push origin :x`): grant `git push` to a Copilot bot only if you accept that. Codex and Cursor take no command on their command line: they ignore it |
 | `remote` | remote actions among the allowed commands (`git push`, `gh pr create`, `gh workflow run …`, `npm publish`…): `"ask"` (default) asks before each request, with "Allow once", "Always for this folder" or "Without these commands"; `"auto"` runs them without asking. The audit log names the remote actions granted to each request |
 | `cwd` | working folder (absolute path): picking the bot with `@` moves the tab there, as `/cd` does; checked as any folder |
 | `color` | `#rrggbb`; by default the color of its avatar |
@@ -386,7 +386,7 @@ shown at the bottom of the panel. Aska always starts in **Read-only**.
 | Mode | Claude | Codex | Copilot | Cursor | Ollama |
 | --- | --- | --- | --- | --- | --- |
 | **Read-only** | `--permission-mode plan --setting-sources user` | `--sandbox read-only` | read commands only (`ls`, `cat`, `grep`, `git status`…), `--deny-tool write` | `--mode ask` | no tools |
-| **Edit** | `--permission-mode acceptEdits` | `--sandbox workspace-write` | `--allow-tool write` + read commands, `git log/diff/show` | - | - |
+| **Edit** | `--permission-mode acceptEdits` | `--sandbox workspace-write` | `--allow-tool write` + read commands, `git log/diff/show` | `-p` without `--force` (writes files, denies commands), `--disable-project-configs` | - |
 | **Autonomous** (disabled by default) | `--permission-mode auto` | `workspace-write` + network | `--allow-all-tools` + deny list | `--force` | - |
 
 - Each CLI's own permission settings (e.g. `~/.claude/settings.json`)
@@ -394,6 +394,10 @@ shown at the bottom of the panel. Aska always starts in **Read-only**.
 - Copilot reads files mostly through the shell, so it gets a closed list of read
   commands rather than no shell at all. Commands that can write or run something
   else (`find -exec`, `sed -i`, `rm`, `git push`…) stay refused, compound ones too.
+- In Edit mode, Cursor writes files and only runs the commands of its own
+  allow list (`permissions.allow` in your Cursor config). The folder's
+  `.cursor/cli.json` is ignored (`--disable-project-configs`): a repository
+  cannot grant itself commands.
 - Ollama only answers: local models have no tools and no file access. Their
   thinking block, if any, shows as "Thinking…" and not in the answer.
 - **Autonomous** mode only shows up if `"allowAutoMode": true`. For Copilot and

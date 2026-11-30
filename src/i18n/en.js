@@ -173,6 +173,7 @@ module.exports = {
     soulLong: 'Bot "{id}": SOUL.md is {length} characters long, sent with every request (keep it under {max})',
     memoryCut: 'Bot "{id}": MEMORY.md is longer than {max} characters, only the most recent entries are sent',
     allowRefused: "Bot \"{id}\": commands refused in \"allow\" ({commands}): an exact prefix of 1 to 6 words, no shell syntax, nothing that deletes, reaches the network or rewrites git history",
+    allowTooLong: "Bot \"{id}\": {agent} only allows a program and its subcommand: ignored in \"allow\" ({commands})",
     draft: {
       invalid: "Describe the bot in 1 to {max} characters",
       busy: "A proposal is already being written",
@@ -439,7 +440,9 @@ module.exports = {
         maxModeHint: "What the bot may do at most, even when asked: read only; edit files in the folder (after your approval of the folder); or run commands as well.",
         allow: "Allowed commands",
         allowPlaceholder: "git add, git commit",
-        allowHint: "Commands the bot may run without asking, in a writing mode, separated by commas. Each one is an exact prefix: \"gh workflow run deploy-qa.yml\" allows that workflow only. Forced pushes and deletions stay denied. Claude only for now; the other agents ignore them.",
+        allowHint: "Commands the bot may run without asking, in a writing mode, separated by commas. Each one is an exact prefix: \"gh workflow run deploy-qa.yml\" allows that workflow only. Forced pushes and deletions stay denied. Claude takes them all; Copilot only a program and its subcommand (\"git commit\"), and cannot deny a force or a deletion written further in a git push.",
+        allowTooLong: "{agent} only allows a program and its subcommand: ignored here: {commands}.",
+        allowUnsupported: "{agent} cannot allow commands one by one: they are ignored for this bot.",
         allowOff: "Read-only bot: commands are only allowed from the Edit mode up.",
         remote: "Remote actions",
         remoteAskHint: "Push, pull request, workflow, publish: Aska asks before each request (once, always for this folder, or without them).",

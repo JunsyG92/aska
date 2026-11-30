@@ -6,7 +6,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 
 const { paths, loadConfig } = require('./config');
-const { MODES, MODE_ORDER, resolveAgents, isModel, buildInvocation, canPickModel, chooseModel } = require('./agents');
+const { MODES, MODE_ORDER, resolveAgents, isModel, buildInvocation, canPickModel, chooseModel, grantable } = require('./agents');
 const { ConversationStore, MAX_ANSWER } = require('./conversations');
 const { discoverModels } = require('./models');
 const src = require('./sources');
@@ -802,7 +802,7 @@ function startRun(req, loaded = []) {
   // a CLI that applies allowed commands: with the "ask" policy, confirmed for
   // this request, always for this folder, or left out ("without").
   let granted = bot ? bot.allow : [];
-  const remoteCmds = bot && mode !== 'read' && agent.allowFlag ? bot.allow.filter(isRemote) : [];
+  const remoteCmds = bot && mode !== 'read' ? grantable(agent, bot.allow).filter(isRemote) : [];
   if (remoteCmds.length && bot.remote !== 'auto' && !trust.isRemoteTrusted(dir.path, bot.id, remoteCmds)) {
     const choice = req.remote;
     if (choice === 'always') trust.addRemote(dir.path, bot.id, remoteCmds);
@@ -1436,6 +1436,8 @@ function botsList() {
       allow: b.allow,
       remote: b.remote,
       allowSupported: !!(a && a.allowFlag),
+      // Allowed commands its agent cannot be granted (Copilot: longer than a subcommand).
+      allowIgnored: a ? b.allow.filter((c) => !grantable(a, [c]).length) : [],
       avatar: b.avatar,
       image: b.image,
       soul: b.soul,

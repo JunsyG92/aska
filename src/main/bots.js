@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { readOwnedJson, readOwnedText, readOwnedFile, checkWorkdir, writePrivate, ensurePrivateDir } = require('./security');
-const { MODE_ORDER, isModel, buildInvocation, fitInvocation } = require('./agents');
+const { MODE_ORDER, isModel, buildInvocation, fitInvocation, grantable } = require('./agents');
 const { avatarColor, SHAPES, EMBLEMS } = require('../renderer/avatar');
 const { buildContextPrompt, HISTORY_CHARS } = require('./conversations');
 const { t } = require('../i18n');
@@ -192,6 +192,11 @@ function loadBot(dir, id, { agents, allowAutoMode, home }, warn) {
     const r = cleanAllow(u.allow);
     bot.allow = r.allow;
     if (!Array.isArray(u.allow) || r.refused.length) warn('allowRefused', { commands: r.refused.join(', ') || String(u.allow) });
+    // Kept, but Copilot cannot be granted the longer ones (see grantable): said, not
+    // silently dropped. A CLI that allows no command at all (Codex, Cursor) is said
+    // in the bot's settings only: the example "commit" bot would warn at each start.
+    const ignored = agent.allowFlag ? bot.allow.filter((c) => !grantable(agent, [c]).length) : [];
+    if (ignored.length) warn('allowTooLong', { agent: agent.label, commands: ignored.join(', ') });
   }
   if (u.remote === 'auto') bot.remote = 'auto';
   else if (u.remote !== undefined && u.remote !== 'ask') bad('remote');

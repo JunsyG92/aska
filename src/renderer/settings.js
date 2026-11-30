@@ -496,9 +496,13 @@
       (v) => { d.mode = v; }
     );
     modeSelect.dataset.focusKey = 'bot-mode';
-    // Commands allowed without asking, in a writing mode (Claude only for now).
+    // Commands allowed without asking, in a writing mode (Claude; Copilot: a program and its subcommand).
     const allowInput = textInput(d.allow, (v) => { d.allow = v; }, { focusKey: 'bot-allow', placeholder: t('settings.bots.allowPlaceholder') });
-    const allowHint = d.maxMode === 'read' ? t('settings.bots.allowOff') : t('settings.bots.allowHint');
+    const allowNote =
+      !b.allowSupported ? t('settings.bots.allowUnsupported', { agent: b.agentLabel })
+      : b.allowIgnored && b.allowIgnored.length ? t('settings.bots.allowTooLong', { agent: b.agentLabel, commands: b.allowIgnored.join(', ') })
+      : '';
+    const allowHint = d.maxMode === 'read' ? t('settings.bots.allowOff') : [t('settings.bots.allowHint'), allowNote].filter(Boolean).join(' ');
     // Remote actions (push, PR, workflow…): confirmed at each request, or not.
     const remoteSelect = select(['ask', 'auto'].map((v) => ({ value: v, label: t(`settings.bots.remoteOptions.${v}`) })), d.remote, (v) => {
       d.remote = v;
