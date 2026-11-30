@@ -122,6 +122,7 @@
           maxMode: b.maxMode,
           allow: (b.allow || []).join(', '),
           remote: b.remote || 'ask',
+          memoryOn: b.memoryOn !== false,
           soul: b.soul,
           memory: b.memory || '',
           avatar: { variant: b.avatar.variant || 0, shape: b.avatar.shape || 'auto', emblem: b.avatar.emblem || 'auto' },
@@ -148,7 +149,7 @@
     // With a proposal (reviewed by the user): its fields are saved too.
     const p = creating.proposal;
     const req = p
-      ? { label: creating.label, description: p.description, soul: p.soul, emblem: p.emblem, maxMode: p.maxMode, allow: p.allow.split(',').map((c) => c.trim()).filter(Boolean) }
+      ? { label: creating.label, description: p.description, soul: p.soul, emblem: p.emblem, maxMode: p.maxMode, allow: p.allow.split(',').map((c) => c.trim()).filter(Boolean), memoryOn: p.memoryOn === true }
       : creating.label;
     const r = await opts.api.createBot(req);
     if (r.errors) {
@@ -381,6 +382,7 @@
           field(t('settings.bots.description'), textInput(p.description, (v) => { p.description = v; }, { focusKey: 'draft-description', max: 120 })),
           field(t('settings.bots.maxMode'), maxSelect, { hint: rights.join(' ') || t('settings.bots.maxModeHint') }),
           field(t('settings.bots.allow'), textInput(p.allow, (v) => { p.allow = v; }, { focusKey: 'draft-allow', placeholder: t('settings.bots.allowPlaceholder') }), { hint: t('settings.bots.allowHint') }),
+          field(t('settings.bots.memoryOn'), toggle(p.memoryOn, (v) => { p.memoryOn = v; }), { hint: t('settings.bots.memoryOnHint') }),
           wide(field(t('settings.bots.soul'), soul))
         );
       }
@@ -633,7 +635,8 @@
         field(t('settings.bots.allow'), allowInput, { hint: allowHint, error: errs.allow }),
         ...(d.maxMode === 'read' ? [] : [field(t('settings.bots.remote'), remoteSelect, { hint: t(d.remote === 'auto' ? 'settings.bots.remoteAutoHint' : 'settings.bots.remoteAskHint'), error: errs.remote })]),
         wide(field(t('settings.bots.soul'), soulBox, { hint: t('settings.bots.soulHint'), error: errs.soul })),
-        wide(field(t('settings.bots.memory'), memoryBox, { hint: t('settings.bots.memoryHint'), error: errs.memory })),
+        field(t('settings.bots.memoryOn'), toggle(d.memoryOn, (v) => { d.memoryOn = v; render(); }), { hint: t(d.memoryOn ? 'settings.bots.memoryOnHint' : 'settings.bots.memoryOffHint'), error: errs.memoryOn }),
+        ...(d.memoryOn ? [wide(field(t('settings.bots.memory'), memoryBox, { hint: t('settings.bots.memoryHint'), error: errs.memory }))] : []),
         field(t('settings.bots.filesHint'), filesBox),
         field('', removeButton)
       ),
@@ -1029,7 +1032,7 @@
     if (target) {
       botSel = target.id;
       const d = draftOf(target);
-      Object.assign(d, { label: p.label, description: p.description, soul: p.soul, maxMode: p.maxMode, allow: p.allow.join(', ') });
+      Object.assign(d, { label: p.label, description: p.description, soul: p.soul, maxMode: p.maxMode, allow: p.allow.join(', '), memoryOn: p.memoryOn });
       if (RANK.indexOf(d.mode) > RANK.indexOf(p.maxMode)) d.mode = p.maxMode;
       message = { text: t('settings.bots.proposalChange', { bot: target.label }) + warn, kind: risky ? 'warn' : '' };
     } else {

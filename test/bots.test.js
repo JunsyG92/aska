@@ -191,6 +191,44 @@ test('bots: memory/ notes, loaded by topic, named in a request, exported', () =>
   assert.match(exportMemory(r.bots.plain), /## MEMORY.md\n\n\(empty\)\n$/);
 });
 
+test('bots: memory on or off ("memory" in bot.json), off for a new bot', () => {
+  const { systemText: sys, topicsIn, createBot, saveBot, parseDraft } = require('../src/main/bots');
+  const root = tmp();
+  const withNotes = (id, json) => {
+    const dir = makeBot(root, id, { agent: 'claude', ...json }, 'Soul.', '- 2026-11-30 : short answers');
+    fs.mkdirSync(path.join(dir, 'memory'));
+    fs.writeFileSync(path.join(dir, 'memory', 'api.md'), 'Base URL is /v2.', { mode: 0o600 });
+    return dir;
+  };
+  withNotes('old', {});
+  withNotes('on', { memory: true });
+  withNotes('off', { memory: false });
+  makeBot(root, 'bad', { agent: 'claude', memory: 'yes' });
+  const r = load(root);
+  assert.equal(r.bots.old.memoryOn, true, 'written before the field existed: on');
+  assert.equal(r.bots.on.memoryOn, true);
+  assert.equal(r.bots.off.memoryOn, false);
+  warned(r, /"bad".*memory/);
+  assert.match(sys(r.bots.on), /short answers[^]*- api: api/);
+  // Off: nothing of the memory is sent, but the files are still read (the settings show them).
+  assert.doesNotMatch(sys(r.bots.off), /short answers|detailed notes/);
+  assert.deepEqual(topicsIn(r.bots.off, ['the api']), []);
+  assert.equal(r.bots.off.memoryAll, '- 2026-11-30 : short answers');
+  // A new bot: off; turned on and off again from the settings, the files kept.
+  const made = createBot(root, { label: 'Fresh', agent: 'claude' });
+  const dir = path.join(root, made.id);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'bot.json'), 'utf8')).memory, false);
+  assert.deepEqual(saveBot(dir, { memoryOn: true }, { agents: AGENTS }), {});
+  assert.equal(load(root).bots[made.id].memoryOn, true);
+  assert.ok(saveBot(dir, { memoryOn: 'no' }, { agents: AGENTS }).errors.memoryOn);
+  saveBot(path.join(root, 'off'), { memoryOn: true }, { agents: AGENTS });
+  assert.match(sys(load(root).bots.off), /short answers/, 'on again: the memory is back');
+  // A sheet: off unless it asks for it.
+  assert.equal(parseDraft('{"label":"A","soul":"B"}').draft.memoryOn, false);
+  assert.equal(parseDraft('{"label":"A","soul":"B","memory":true}').draft.memoryOn, true);
+  assert.equal(parseDraft('{"label":"A","soul":"B","memory":"yes"}').draft.memoryOn, false);
+});
+
 test('bots: a memory/ note writable by others is refused (POSIX)', { skip: !POSIX && 'no POSIX permissions on Windows' }, () => {
   const root = tmp();
   const dir = makeBot(root, 'ops');
@@ -487,6 +525,8 @@ test('example bots: copied once, valid, in the language of the interface', () =>
       assert.equal(b.maxMode, b.id === 'commit' ? 'edit' : 'read', b.id);
       assert.deepEqual(b.allow, b.id === 'commit' ? ['git add', 'git commit'] : [], b.id);
       assert.match(b.soul, /## (Sécurité|Safety)/, `${b.id}: safety rules`);
+      // Memory: on for the bots that learn your conventions, off for the ones that should not change.
+      assert.equal(b.memoryOn, ['commit', 'review', 'relecteur'].includes(b.id), `${b.id}: memory`);
       assert.ok(b.soul.length > 200 && b.soul.length < (b.id === 'bot-maker' ? 3500 : 1500), `${b.id}: short personality`);
       assert.ok(b.description);
     }

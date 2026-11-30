@@ -55,6 +55,7 @@ function checkTempBot(spec, n, { bots, agents, allowAutoMode = false, defaultAge
       copyOf: source ? source.id : undefined,
       // A copy knows what the original was told to remember (read-only: a subtask never writes it).
       memory: source && source.memoryAll ? source.memoryAll : undefined,
+      memoryOn: source ? source.memoryOn !== false : false, // a copy's as the original's; a new bot's off
       topics: source && source.topics && source.topics.length ? source.topics : undefined,
       sourceDir: source ? source.dir : undefined,
     },
@@ -65,6 +66,7 @@ function checkTempBot(spec, n, { bots, agents, allowAutoMode = false, defaultAge
 function writeTempBot(dir, temp) {
   const json = { label: temp.label, agent: temp.agent, mode: MODE_ORDER.indexOf(temp.maxMode) >= 1 ? 'edit' : 'read', maxMode: temp.maxMode };
   if (temp.description) json.description = temp.description;
+  json.memory = temp.memoryOn === true;
   if (temp.model !== undefined) json.model = temp.model;
   if (temp.allow.length) json.allow = temp.allow;
   if (temp.color) json.color = temp.color;
@@ -98,7 +100,7 @@ function keepTempBot(dir, { botsDir, taken, agents, allowAutoMode }) {
   const made = createBot(botsDir, { label: raw.label, agent: raw.agent, taken });
   if (made.errors) return made;
   const target = path.join(botsDir, made.id);
-  const values = { soul: soul.text, maxMode: raw.maxMode, mode: raw.mode, allow: raw.allow || [] };
+  const values = { soul: soul.text, maxMode: raw.maxMode, mode: raw.mode, allow: raw.allow || [], memoryOn: raw.memory !== false };
   if (raw.description) values.description = raw.description;
   if (raw.model) values.model = raw.model;
   if (raw.color) values.color = raw.color;

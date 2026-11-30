@@ -1290,6 +1290,7 @@ function registerIpc() {
   handle('aska:bot-remember', (req) => {
     const id = req && typeof req.botId === 'string' ? req.botId : null;
     if (!id || !Object.hasOwn(bots, id)) return { error: t(id && Object.hasOwn(offBots, id) ? 'bots.memory.off' : 'bots.memory.noBot') };
+    if (!bots[id].memoryOn) return { error: t('bots.memory.disabled', { bot: bots[id].label }) };
     const r = addMemoryEntry(bots[id].dir, req.text);
     if (r.error) return { error: r.error };
     reloadBots();
@@ -1306,7 +1307,7 @@ function registerIpc() {
     const r = createBot(P.bots, { label, agent: agent.id, taken });
     if (r.errors) return r;
     const values = {};
-    for (const k of ['description', 'soul', 'maxMode', 'allow']) if (fields[k] !== undefined) values[k] = fields[k];
+    for (const k of ['description', 'soul', 'maxMode', 'allow', 'memoryOn']) if (fields[k] !== undefined) values[k] = fields[k];
     if (fields.emblem !== undefined) values.avatar = { emblem: fields.emblem };
     if (Object.keys(values).length) {
       const s = saveBot(path.join(P.bots, r.id), values, { agents, allowAutoMode: cfg.allowAutoMode });
@@ -1491,6 +1492,7 @@ function botsList() {
       image: b.image,
       soul: b.soul,
       memory: b.memoryAll || '',
+      memoryOn: b.memoryOn,
       memoryPrev: fs.existsSync(path.join(b.dir, 'MEMORY.md.prev')), // one undo of "Compact"
       topics: (b.topics || []).map((tp) => ({ name: tp.name, title: tp.title, length: tp.text.length })),
       cwd: b.cwd ? tilde(b.cwd) : null,
@@ -1939,6 +1941,7 @@ function setupTaskIpc() {
       const target = s.botDir ? s.kept : s.botId;
       if (!target) return { error: t('tasks.rememberKeepFirst') };
       if (!Object.hasOwn(bots, target)) return { error: t('errors.unknownBot') };
+      if (!bots[target].memoryOn) return { error: t('bots.memory.disabled', { bot: bots[target].label }) };
       s.remembered = Array.isArray(s.remembered) ? s.remembered : [];
       if (s.remembered.includes(req.i)) return { error: t('tasks.rememberedAlready') };
       const r = addMemoryEntry(bots[target].dir, fact);

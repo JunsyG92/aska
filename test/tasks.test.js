@@ -283,6 +283,10 @@ test('temporary bots: written with the safety rules, loaded, kept into ~/.aska/b
   assert.deepEqual(loaded.allow, ['git commit']);
   assert.match(loaded.soul, /## Safety/);
   assert.ok(fs.existsSync(path.join(botsDir, 'updater', 'avatar.svg')));
+  // Memory: a copy's as the original's (on, written before the field), a bot made for the task off.
+  assert.equal(bot.memoryOn, true);
+  assert.equal(loaded.memoryOn, true);
+  assert.equal(loadTempBot(own, 2, { agents }).memoryOn, false);
   // The detailed notes (memory/) go with the copy, and with the kept bot.
   assert.deepEqual(bot.topics.map((x) => [x.name, x.text]), [['api', 'Base URL is /v2.']]);
   assert.deepEqual(loaded.topics.map((x) => [x.name, x.text]), [['api', 'Base URL is /v2.']]);
