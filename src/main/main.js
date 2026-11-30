@@ -1371,13 +1371,21 @@ function registerIpc() {
       filters: [{ name: 'Aska bot', extensions: ['askabot', 'json'] }],
     });
     if (r.canceled || !r.filePaths[0]) return { canceled: true };
+    // Checked and read through the same descriptor: the file cannot change in between.
     let buf;
+    let fd;
     try {
-      const st = fs.statSync(r.filePaths[0]);
-      if (!st.isFile() || st.size > BOT_FILE_MAX) return { error: t('bots.import.tooBig', { max: BOT_FILE_MAX / 1024 / 1024 }) };
-      buf = fs.readFileSync(r.filePaths[0]);
+      fd = fs.openSync(r.filePaths[0], 'r');
+      const st = fs.fstatSync(fd);
+      if (!st.isFile()) return { error: t('bots.import.invalid') };
+      if (st.size > BOT_FILE_MAX) return { error: t('bots.import.tooBig', { max: BOT_FILE_MAX / 1024 / 1024 }) };
+      buf = Buffer.alloc(st.size);
+      const n = fs.readSync(fd, buf, 0, st.size, 0);
+      buf = buf.subarray(0, n);
     } catch (e) {
       return { error: e.message };
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
     }
     const p = parseBotFile(buf);
     if (p.error) return { error: p.error };
