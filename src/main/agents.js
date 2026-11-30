@@ -30,6 +30,16 @@ const MODE_ORDER = ['read', 'edit', 'auto'];
 const COPILOT_READ_SHELL = ['ls', 'cat', 'head', 'tail', 'grep', 'wc', 'pwd', 'file', 'stat', 'git status'];
 const COPILOT_EDIT_SHELL = [...COPILOT_READ_SHELL, 'git log', 'git diff', 'git show'];
 const allowShell = (cmds) => cmds.flatMap((c) => ['--allow-tool', `shell(${c})`]);
+// Copilot matches a shell rule on the program and its first subcommand only
+// ("shell(git commit:*)"): a longer rule never matches, and a deny rule only
+// works as a prefix. The always denied commands it can express: those whose
+// only wildcard is the final one ("git push --force", not "git push * --force").
+// It compares whole words: "--force" does not cover "--force-with-lease".
+const COPILOT_MAX_WORDS = 2;
+const COPILOT_DENIED = [
+  ...ALWAYS_DENIED.filter((p) => p.endsWith('*') && !p.slice(0, -1).includes('*')).map((p) => p.slice(0, -1)),
+  'git push --force-with-lease',
+];
 
 const BUILTIN = {
   claude: {
@@ -109,6 +119,14 @@ const BUILTIN = {
         '--deny-tool', 'shell(git push)',
       ],
     },
+    // Commands a bot may run without asking: a program and at most its
+    // subcommand ("git commit", "npm test"); longer ones are left out (see
+    // grantable). Tested with Copilot CLI 1.0.117 (-p): the allowed command
+    // runs, any other is denied; "git push --force…" is denied, but a force or
+    // a deletion written further in ("git push origin --delete x") is not.
+    allowFits: (c) => c.split(' ').length <= COPILOT_MAX_WORDS,
+    allowFlag: (cmds) => cmds.flatMap((c) => ['--allow-tool', `shell(${c}:*)`]),
+    denyFlag: () => COPILOT_DENIED.flatMap((c) => ['--deny-tool', `shell(${c}:*)`]),
     modelFlag: '--model',
     env: ['COPILOT_*', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_HOST'],
     install: 'npm i -g @github/copilot',
@@ -125,8 +143,13 @@ const BUILTIN = {
     base: ['-p', '--output-format', 'stream-json'],
     modes: {
       read: ['--mode', 'ask'],
-      // The Cursor CLI only applies changes with --force, which also allows
-      // commands: there is no "edit only" mode.
+      // Headless without --force, the Cursor CLI writes files and denies the
+      // commands its own allow list does not name (tested with 2026.11.22). The
+      // folder's .cursor/cli.json is ignored: a repository cannot grant itself
+      // commands. Cursor takes no allowed commands on its command line (only in
+      // its config files): a bot's "allow" does not apply to it.
+      edit: ['--disable-project-configs'],
+      // --force also runs any command.
       auto: ['--force'],
     },
     modelFlag: '--model',
@@ -149,6 +172,16 @@ const BUILTIN = {
     install: 'https://ollama.com/download',
   },
 };
+
+/**
+ * The commands of `allow` the agent can really be granted: all of them for
+ * Claude, the short ones for Copilot (see allowFits), none for a CLI that
+ * cannot allow commands one by one.
+ */
+function grantable(agent, allow) {
+  if (!agent || !agent.allowFlag || !Array.isArray(allow)) return [];
+  return agent.allowFits ? allow.filter((c) => agent.allowFits(c)) : [...allow];
+}
 
 /** Does the agent let you pick its model? */
 const canPickModel = (agent) => !!(agent.modelFlag || agent.modelPositional);
@@ -287,8 +320,9 @@ function buildInvocation(agent, mode, prompt, { model, resume, trusted, system, 
   const systemAt = system ? argv.push(agent.systemFlag, system) - 1 : -1;
   // Commands allowed to a bot: never in read-only mode, and only for a CLI that
   // can allow commands one by one (checked by the bots' loader, see bots.js).
-  if (mode !== 'read' && agent.allowFlag && Array.isArray(allow) && allow.length) {
-    argv.push(...agent.allowFlag(allow));
+  const granted = mode !== 'read' ? grantable(agent, allow) : [];
+  if (granted.length) {
+    argv.push(...agent.allowFlag(granted));
     if (agent.denyFlag) argv.push(...agent.denyFlag());
   }
   argv.push(...(agent.extraArgs || []));
@@ -334,4 +368,4 @@ function fitInvocation(build, excess, maxChars) {
   }
 }
 
-module.exports = { ALWAYS_DENIED, MODES, MODE_ORDER, BUILTIN, resolveAgents, buildInvocation, fitInvocation, isDangerousArg, isModel, canPickModel, chooseModel };
+module.exports = { ALWAYS_DENIED, MODES, MODE_ORDER, BUILTIN, resolveAgents, buildInvocation, grantable, fitInvocation, isDangerousArg, isModel, canPickModel, chooseModel };

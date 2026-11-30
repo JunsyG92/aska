@@ -61,7 +61,7 @@ test('the prompt is never interpreted as an option or by a shell', () => {
   const p = buildInvocation(agents.copilot, 'edit', 'hello');
   assert.deepEqual(p.argv.slice(-2), ['-p', 'hello']);
   assert.deepEqual(buildInvocation(agents.codex, 'read', 'x').argv.at(-1), '-');
-  assert.throws(() => buildInvocation(agents.cursor, 'edit', 'x'), /does not offer/);
+  assert.throws(() => buildInvocation(agents.ollama, 'edit', 'x', { model: 'm' }), /does not offer/);
   assert.throws(() => buildInvocation(agents.claude, 'read', '   '), /Empty/);
 });
 
@@ -370,6 +370,8 @@ test('Cursor: --trust added only once trust is established, never via extraArgs'
   assert.ok(!buildInvocation(agents.cursor, 'read', 'x').argv.includes('--trust'));
   assert.deepEqual(buildInvocation(agents.cursor, 'read', 'x', { trusted: true }).argv, ['-p', '--output-format', 'stream-json', '--mode', 'ask', '--trust', 'x']);
   assert.ok(!buildInvocation(agents.claude, 'read', 'x', { trusted: true }).argv.includes('--trust'));
+  // Edit: no --force (it would run any command), the folder's .cursor/cli.json ignored.
+  assert.deepEqual(buildInvocation(agents.cursor, 'edit', 'x', { trusted: true }).argv, ['-p', '--output-format', 'stream-json', '--disable-project-configs', '--trust', 'x']);
 });
 
 test('binary: a fake launcher (VS Code) is only used as a last resort', () => {

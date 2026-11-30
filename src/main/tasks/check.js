@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { checkWorkdir, within } = require('../security');
-const { MODE_ORDER } = require('../agents');
+const { MODE_ORDER, grantable } = require('../agents');
 const { repoRoot, realPath } = require('./worktree');
 const { checkTempBot } = require('./bots');
 const { isRemote } = require('../bots');
@@ -92,8 +92,8 @@ function rightsOf(sub, n, { bots, agents, allowAutoMode = false, defaultAgent })
       agent: agent.label,
       maxMode: bot.maxMode,
       modes,
-      allow: commands ? [...bot.allow] : [],
-      remote: commands ? bot.allow.filter(isRemote) : [],
+      allow: grantable(agent, bot.allow),
+      remote: grantable(agent, bot.allow).filter(isRemote),
       commands,
     },
   };

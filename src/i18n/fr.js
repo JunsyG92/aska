@@ -171,6 +171,7 @@ module.exports = {
     soulLong: 'Bot « {id} » : SOUL.md fait {length} caractères, envoyés à chaque demande (restez sous {max})',
     memoryCut: 'Bot « {id} » : MEMORY.md dépasse {max} caractères, seules les entrées les plus récentes sont envoyées',
     allowRefused: "Bot « {id} » : commandes refusées dans \"allow\" ({commands}) : un préfixe exact de 1 à 6 mots, sans syntaxe de shell, rien qui supprime, accède au réseau ou réécrit l’historique git",
+    allowTooLong: "Bot « {id} » : {agent} n’autorise qu’un programme et sa sous-commande : ignorées dans \"allow\" ({commands})",
     draft: {
       invalid: "Décrivez le bot en 1 à {max} caractères",
       busy: "Une proposition est déjà en cours d’écriture",
@@ -437,7 +438,9 @@ module.exports = {
         maxModeHint: "Ce que le bot peut faire au plus, même si on le lui demande : lire seulement ; modifier les fichiers du dossier (après votre accord pour ce dossier) ; ou lancer aussi des commandes.",
         allow: "Commandes autorisées",
         allowPlaceholder: "git add, git commit",
-        allowHint: "Commandes que le bot peut lancer sans demander, dans un mode d’écriture, séparées par des virgules. Chacune est un préfixe exact : « gh workflow run deploy-qa.yml » n’autorise que ce workflow. Les push forcés et les suppressions restent refusés. Claude seulement pour l’instant ; les autres agents les ignorent.",
+        allowHint: "Commandes que le bot peut lancer sans demander, dans un mode d’écriture, séparées par des virgules. Chacune est un préfixe exact : « gh workflow run deploy-qa.yml » n’autorise que ce workflow. Les push forcés et les suppressions restent refusés. Claude les prend toutes ; Copilot seulement un programme et sa sous-commande (« git commit »), et ne sait pas refuser un forçage ou une suppression écrit plus loin dans un git push.",
+        allowTooLong: "{agent} n’autorise qu’un programme et sa sous-commande : ignorées ici : {commands}.",
+        allowUnsupported: "{agent} ne sait pas autoriser des commandes une à une : elles sont ignorées pour ce bot.",
         allowOff: "Bot en lecture seule : les commandes ne sont autorisées qu’à partir du mode Édition.",
         remote: "Actions distantes",
         remoteAskHint: "Push, pull request, workflow, publication : Aska demande avant chaque requête (une fois, toujours pour ce dossier, ou sans elles).",

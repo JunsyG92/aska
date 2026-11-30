@@ -102,7 +102,7 @@ test('bots: mode capped by maxMode, auto only when allowed and never at startup'
   warned(r, /"auto": maxMode "auto" requires "allowAutoMode"/);
   warned(r, /"auto": mode "auto" rejected at startup/);
   assert.equal(r.bots.editor.mode, 'edit');
-  assert.equal(r.bots.cursor.mode, 'read', 'Cursor has no "edit" mode: the one below');
+  assert.equal(r.bots.cursor.mode, 'edit', 'Cursor has an "edit" mode');
   assert.equal(r.bots.junk.mode, 'read');
   assert.equal(r.bots.junk.maxMode, 'read');
   warned(r, /"junk": "mode" ignored/);
@@ -596,7 +596,7 @@ test('saveBot: refused values, and then nothing is written', () => {
   assert.equal(fs.readFileSync(path.join(dir, 'SOUL.md'), 'utf8'), 'Soul.');
   assert.match(saveBot(dir, { soul: '   ' }, { agents: AGENTS }).errors.soul, /cannot be empty/);
   assert.match(saveBot(dir, { mode: 'auto' }, { agents: AGENTS, allowAutoMode: true }).errors.mode, /never "auto"/);
-  assert.ok(saveBot(cur, { mode: 'edit' }, { agents: AGENTS }).errors.mode, 'Cursor has no edit mode');
+  assert.ok(saveBot(cur, { mode: 'auto' }, { agents: AGENTS, allowAutoMode: true }).errors.mode, 'never auto at startup, Cursor included');
   fs.writeFileSync(path.join(dir, 'bot.json'), '{ broken', { mode: 0o600 });
   assert.match(saveBot(dir, { label: 'x' }, { agents: AGENTS }).errors._, /invalid JSON/);
 });
@@ -698,8 +698,8 @@ test('allowed commands: given to Claude in a writing mode only', () => {
   assert.equal(edit.argv[at + 1], 'Bash(git add),Bash(git add *),Bash(git commit),Bash(git commit *)', 'one argument');
   assert.ok(!buildInvocation(AGENTS.claude, 'read', 'x', { allow }).argv.includes('--allowedTools'), 'never in read-only mode');
   assert.ok(!buildInvocation(AGENTS.claude, 'edit', 'x').argv.includes('--allowedTools'), 'none given');
-  // Copilot and Codex: not supported yet, nothing added (Copilot keeps its closed list of shell commands).
-  for (const id of ['codex', 'copilot']) {
+  // Codex and Cursor: no command allowed one by one on their command line, nothing added.
+  for (const id of ['codex', 'cursor']) {
     const argv = buildInvocation(AGENTS[id], 'edit', 'x', { allow }).argv;
     assert.ok(!argv.includes('--allowedTools') && !argv.some((a) => a.includes('git commit')), id);
   }
@@ -917,4 +917,37 @@ test('memory: compact, the proposal checked; replace keeps the previous one; und
   assert.equal(fs.readFileSync(path.join(dir, 'MEMORY.md'), 'utf8'), before + '\n');
   assert.ok(!fs.existsSync(path.join(dir, 'MEMORY.md.prev')), 'once');
   assert.match(undoMemory(dir).error, /No previous memory/);
+});
+
+test('allowed commands: Copilot gets a program and its subcommand, with the denials it can express', () => {
+  const { grantable } = require('../src/main/agents');
+  const allow = ['git add', 'git commit', 'git push', 'npm test', 'gh workflow run deploy-qa.yml', 'pytest'];
+  assert.deepEqual(grantable(AGENTS.copilot, allow), ['git add', 'git commit', 'git push', 'npm test', 'pytest'], 'longer ones never match a Copilot rule');
+  assert.deepEqual(grantable(AGENTS.claude, allow), allow);
+  for (const id of ['codex', 'cursor', 'ollama']) assert.deepEqual(grantable(AGENTS[id], allow), [], id);
+  const argv = buildInvocation(AGENTS.copilot, 'edit', 'x', { allow }).argv;
+  const rules = (flag) => argv.flatMap((a, i) => (argv[i - 1] === flag ? [a] : []));
+  for (const c of ['git add', 'git commit', 'git push', 'npm test', 'pytest']) assert.ok(rules('--allow-tool').includes(`shell(${c}:*)`), c);
+  assert.ok(!argv.some((a) => a.includes('deploy-qa')), 'nothing broader is granted instead');
+  // A deny rule only works as a prefix for Copilot: the prefixes of ALWAYS_DENIED.
+  const denied = rules('--deny-tool');
+  for (const c of ['git push --force', 'git push --force-with-lease', 'git push -f', 'git push --delete', 'git push -d', 'git push --mirror', 'gh repo delete', 'gh release delete', 'gh api']) {
+    assert.ok(denied.includes(`shell(${c}:*)`), c);
+  }
+  assert.ok(!denied.some((r) => r.slice(0, -3).includes('*')), 'no mid-command wildcard (Copilot would not read it)');
+  assert.ok(!buildInvocation(AGENTS.copilot, 'read', 'x', { allow }).argv.some((a) => a.includes('git commit')), 'never in read-only mode');
+  assert.ok(!buildInvocation(AGENTS.copilot, 'edit', 'x', { allow: ['gh workflow run deploy-qa.yml'] }).argv.includes('--deny-tool'), 'nothing granted: nothing to deny');
+  // The prompt still goes last, after -p.
+  assert.deepEqual(argv.slice(-2), ['-p', 'x']);
+});
+
+test('allowed commands its agent cannot be granted: said when the bot loads', () => {
+  const root = tmp();
+  makeBot(root, 'cop', { agent: 'copilot', maxMode: 'edit', allow: ['git commit', 'gh workflow run deploy-qa.yml'] });
+  makeBot(root, 'cur', { agent: 'cursor', maxMode: 'edit', allow: ['git commit'] });
+  makeBot(root, 'cla', { agent: 'claude', maxMode: 'edit', allow: ['git commit', 'gh workflow run deploy-qa.yml'] });
+  const r = load(root);
+  assert.deepEqual(r.bots.cop.allow, ['git commit', 'gh workflow run deploy-qa.yml'], 'kept as written (another agent may take them)');
+  warned(r, /"cop": Copilot only allows a program and its subcommand: ignored in "allow" \(gh workflow run deploy-qa\.yml\)/);
+  assert.ok(!r.warnings.some((w) => w.includes('"cla"') || w.includes('"cur"')), 'Claude takes them all; Cursor: said in its settings only');
 });
