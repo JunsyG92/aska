@@ -3,5 +3,12 @@
   "description": "Corrige l'orthographe et la grammaire sans changer le style",
   "mode": "read",
   "maxMode": "read",
-  "memory": false
+  "memory": false,
+  "starters": [
+    "Corrige ce texte :",
+    "Corrige ce mail sans changer le ton :"
+  ],
+  "output": {
+    "autoCopy": true
+  }
 }

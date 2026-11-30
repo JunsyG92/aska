@@ -13,7 +13,7 @@ const { LANGUAGES, t } = require('../i18n');
 
 const MANAGED = [
   'language', 'defaultAgent', 'defaultMode', 'timeoutSec',
-  'alwaysOnTop', 'tray', 'shortcut', 'selectionShortcut',
+  'alwaysOnTop', 'tray', 'shortcut', 'selectionShortcut', 'selectionBot',
   'notify', 'notifyPreview', 'notifySound', 'savePrompts',
   'keybindings',
 ];
@@ -59,6 +59,7 @@ function settingsView(cfg) {
     tray: src.tray,
     shortcut: src.shortcut || false,
     selectionShortcut: src.selectionShortcut || false,
+    selectionBot: src.selectionBot || '',
     notify: src.notify,
     notifyPreview: src.notifyPreview,
     notifySound: src.notifySound,
@@ -75,7 +76,7 @@ function settingsView(cfg) {
  * Returns { values, errors } where errors maps a field (or "keybindings.<action>")
  * to a message; nothing should be written while errors is not empty.
  */
-function validateSettings(patch, { agentIds = [] } = {}) {
+function validateSettings(patch, { agentIds = [], botIds = [] } = {}) {
   const values = {};
   const errors = {};
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { values, errors: { _: t('settings.errors.invalid') } };
@@ -115,6 +116,12 @@ function validateSettings(patch, { agentIds = [] } = {}) {
       if (a) values[k] = a;
       else errors[k] = t('settings.errors.globalShortcut');
     }
+  }
+  // The bot the selection goes to: one that exists, or none ('').
+  if (has('selectionBot')) {
+    if (patch.selectionBot === '' || patch.selectionBot === null) values.selectionBot = null;
+    else if (botIds.includes(patch.selectionBot)) values.selectionBot = patch.selectionBot;
+    else errors.selectionBot = t('settings.errors.unknownBot');
   }
   // The two global shortcuts must differ (the panel sends both when one changes).
   if (values.selectionShortcut && values.selectionShortcut === values.shortcut) errors.selectionShortcut = t('settings.errors.sameShortcut');

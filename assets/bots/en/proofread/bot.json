@@ -3,5 +3,12 @@
   "description": "Fixes spelling and grammar without changing the style",
   "mode": "read",
   "maxMode": "read",
-  "memory": false
+  "memory": false,
+  "starters": [
+    "Proofread this text:",
+    "Fix this e-mail without changing its tone:"
+  ],
+  "output": {
+    "autoCopy": true
+  }
 }

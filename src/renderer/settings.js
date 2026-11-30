@@ -123,6 +123,8 @@
           allow: (b.allow || []).join(', '),
           remote: b.remote || 'ask',
           memoryOn: b.memoryOn !== false,
+          starters: (b.starters || []).join('\n'),
+          autoCopy: b.autoCopy === true,
           soul: b.soul,
           memory: b.memory || '',
           avatar: { variant: b.avatar.variant || 0, shape: b.avatar.shape || 'auto', emblem: b.avatar.emblem || 'auto' },
@@ -139,6 +141,8 @@
     for (const [k, v] of Object.entries(botDrafts[b.id])) if (JSON.stringify(v) !== JSON.stringify(orig[k])) patch[k] = v;
     // Allowed commands: typed as a comma list, saved as a list.
     if ('allow' in patch) patch.allow = patch.allow.split(',').map((c) => c.trim()).filter(Boolean);
+    // Suggestions: one per line.
+    if ('starters' in patch) patch.starters = patch.starters.split('\n').map((x) => x.trim()).filter(Boolean);
     return patch;
   }
   const botPatches = () => botList().map((b) => [b.id, botChanged(b)]).filter(([, p]) => Object.keys(p).length);
@@ -149,7 +153,7 @@
     // With a proposal (reviewed by the user): its fields are saved too.
     const p = creating.proposal;
     const req = p
-      ? { label: creating.label, description: p.description, soul: p.soul, emblem: p.emblem, maxMode: p.maxMode, allow: p.allow.split(',').map((c) => c.trim()).filter(Boolean), memoryOn: p.memoryOn === true }
+      ? { label: creating.label, description: p.description, soul: p.soul, emblem: p.emblem, maxMode: p.maxMode, allow: p.allow.split(',').map((c) => c.trim()).filter(Boolean), memoryOn: p.memoryOn === true, starters: (p.starters || '').split('\n').map((x) => x.trim()).filter(Boolean), autoCopy: p.autoCopy === true }
       : creating.label;
     const r = await opts.api.createBot(req);
     if (r.errors) {
@@ -179,7 +183,7 @@
     creating.busy = false;
     if (r.error) creating.error = r.error;
     else if (r.draft) {
-      creating.proposal = { ...r.draft, allow: r.draft.allow.join(', ') };
+      creating.proposal = { ...r.draft, allow: r.draft.allow.join(', '), starters: (r.draft.starters || []).join('\n') };
       if (!creating.label.trim()) creating.label = r.draft.label;
     }
     render();
@@ -382,6 +386,8 @@
           field(t('settings.bots.description'), textInput(p.description, (v) => { p.description = v; }, { focusKey: 'draft-description', max: 120 })),
           field(t('settings.bots.maxMode'), maxSelect, { hint: rights.join(' ') || t('settings.bots.maxModeHint') }),
           field(t('settings.bots.allow'), textInput(p.allow, (v) => { p.allow = v; }, { focusKey: 'draft-allow', placeholder: t('settings.bots.allowPlaceholder') }), { hint: t('settings.bots.allowHint') }),
+          wide(field(t('settings.bots.starters'), startersInput(p.starters, (v) => { p.starters = v; }, 'draft-starters'), { hint: t('settings.bots.startersHint') })),
+          field(t('settings.bots.autoCopy'), toggle(p.autoCopy, (v) => { p.autoCopy = v; }), { hint: t('settings.bots.autoCopyHint') }),
           field(t('settings.bots.memoryOn'), toggle(p.memoryOn, (v) => { p.memoryOn = v; }), { hint: t('settings.bots.memoryOnHint') }),
           wide(field(t('settings.bots.soul'), soul))
         );
@@ -635,6 +641,8 @@
         field(t('settings.bots.allow'), allowInput, { hint: allowHint, error: errs.allow }),
         ...(d.maxMode === 'read' ? [] : [field(t('settings.bots.remote'), remoteSelect, { hint: t(d.remote === 'auto' ? 'settings.bots.remoteAutoHint' : 'settings.bots.remoteAskHint'), error: errs.remote })]),
         wide(field(t('settings.bots.soul'), soulBox, { hint: t('settings.bots.soulHint'), error: errs.soul })),
+        wide(field(t('settings.bots.starters'), startersInput(d.starters, (v) => { d.starters = v; }, 'bot-starters'), { hint: t('settings.bots.startersHint'), error: errs.starters })),
+        field(t('settings.bots.autoCopy'), toggle(d.autoCopy, (v) => { d.autoCopy = v; }), { hint: t('settings.bots.autoCopyHint'), error: errs.autoCopy }),
         field(t('settings.bots.memoryOn'), toggle(d.memoryOn, (v) => { d.memoryOn = v; render(); }), { hint: t(d.memoryOn ? 'settings.bots.memoryOnHint' : 'settings.bots.memoryOffHint'), error: errs.memoryOn }),
         ...(d.memoryOn ? [wide(field(t('settings.bots.memory'), memoryBox, { hint: t('settings.bots.memoryHint'), error: errs.memory }))] : []),
         field(t('settings.bots.filesHint'), filesBox),
@@ -682,6 +690,20 @@
       armedClose = false;
     });
     return s;
+  }
+
+  // Suggested first requests: one per line, three at most.
+  function startersInput(value, onChange, focusKey) {
+    const a = el('textarea', 'set-textarea');
+    a.rows = 3;
+    a.value = value || '';
+    a.placeholder = t('settings.bots.startersPlaceholder');
+    a.dataset.focusKey = focusKey;
+    a.addEventListener('input', () => {
+      onChange(a.value);
+      armedClose = false;
+    });
+    return a;
   }
 
   function toggle(value, onChange) {
@@ -745,6 +767,21 @@
         ? t('settings.gnomeError', { error: g.error })
         : t(sel ? 'settings.selectionHint' : 'settings.shortcutHint');
     return field(t(sel ? 'settings.selectionShortcut' : 'settings.shortcut'), box, { hint, error: errors[key] });
+  }
+
+  // The bot the selection goes to: the tab switches to it (none: the tab's bot).
+  function selectionBotRow() {
+    const list = botList().filter((b) => b.enabled !== false);
+    const options = [{ value: '', label: t('settings.selectionBotNone') }, ...list.map((b) => ({ value: b.id, label: `${b.label} (@${b.id})` }))];
+    // A bot removed or turned off since: still shown, so that the choice is seen.
+    if (draft.selectionBot && !list.some((b) => b.id === draft.selectionBot)) options.push({ value: draft.selectionBot, label: `@${draft.selectionBot}` });
+    const s = select(options, draft.selectionBot || '', (v) => {
+      draft.selectionBot = v;
+      armedClose = false;
+      render();
+    });
+    s.dataset.focusKey = 'selection-bot';
+    return field(t('settings.selectionBot'), s, { hint: t('settings.selectionBotHint'), error: errors.selectionBot });
   }
 
   function keyRow(action) {
@@ -839,7 +876,7 @@
       el('p', 'set-note', t('settings.fileOnly')),
     ];
     const shortcuts = [
-      section(t('settings.sections.globalShortcut'), globalShortcutRow('shortcut'), globalShortcutRow('selectionShortcut')),
+      section(t('settings.sections.globalShortcut'), globalShortcutRow('shortcut'), globalShortcutRow('selectionShortcut'), selectionBotRow()),
       section(t('settings.sections.keys'), ...data.actions.map(keyRow)),
       section(
         t('settings.fixed.title'),
@@ -1032,11 +1069,11 @@
     if (target) {
       botSel = target.id;
       const d = draftOf(target);
-      Object.assign(d, { label: p.label, description: p.description, soul: p.soul, maxMode: p.maxMode, allow: p.allow.join(', '), memoryOn: p.memoryOn });
+      Object.assign(d, { label: p.label, description: p.description, soul: p.soul, maxMode: p.maxMode, allow: p.allow.join(', '), memoryOn: p.memoryOn, starters: (p.starters || []).join('\n'), autoCopy: p.autoCopy === true });
       if (RANK.indexOf(d.mode) > RANK.indexOf(p.maxMode)) d.mode = p.maxMode;
       message = { text: t('settings.bots.proposalChange', { bot: target.label }) + warn, kind: risky ? 'warn' : '' };
     } else {
-      creating = { label: p.label, describe: '', busy: false, proposal: { ...p, allow: p.allow.join(', ') } };
+      creating = { label: p.label, describe: '', busy: false, proposal: { ...p, allow: p.allow.join(', '), starters: (p.starters || []).join('\n') } };
       message = { text: t('settings.bots.proposalNew') + warn, kind: risky ? 'warn' : '' };
     }
   }

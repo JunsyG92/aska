@@ -3,5 +3,12 @@
   "description": "Translates into English, or into French if the text is already in English",
   "mode": "read",
   "maxMode": "read",
-  "memory": false
+  "memory": false,
+  "starters": [
+    "Translate this text into French:",
+    "Translate this e-mail into English:"
+  ],
+  "output": {
+    "autoCopy": true
+  }
 }

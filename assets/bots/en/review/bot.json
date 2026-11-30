@@ -3,5 +3,9 @@
   "description": "Reviews code and reports bugs, most severe first",
   "mode": "read",
   "maxMode": "read",
-  "memory": true
+  "memory": true,
+  "starters": [
+    "Review the uncommitted changes",
+    "Review this file:"
+  ]
 }

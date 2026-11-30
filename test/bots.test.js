@@ -229,6 +229,35 @@ test('bots: memory on or off ("memory" in bot.json), off for a new bot', () => {
   assert.equal(parseDraft('{"label":"A","soul":"B","memory":"yes"}').draft.memoryOn, false);
 });
 
+test('bots: suggestions (starters) and copying the answer (output.autoCopy)', () => {
+  const { saveBot, parseDraft, cleanStarters } = require('../src/main/bots');
+  const root = tmp();
+  makeBot(root, 'tr', { agent: 'claude', starters: ['  Translate   this:  ', 'Translate this:', '', 'Second', 'Third', 'Fourth'], output: { autoCopy: true } });
+  makeBot(root, 'plain');
+  makeBot(root, 'bad', { agent: 'claude', starters: 'x', output: { autoCopy: 'yes' } });
+  const r = load(root);
+  assert.deepEqual(r.bots.tr.starters, ['Translate this:', 'Second', 'Third'], 'trimmed, without duplicates, 3 at most');
+  assert.equal(r.bots.tr.autoCopy, true);
+  assert.deepEqual([r.bots.plain.starters, r.bots.plain.autoCopy], [[], false]);
+  warned(r, /"bad".*starters/);
+  warned(r, /"bad".*output/);
+  assert.equal(cleanStarters(['x'.repeat(300)])[0].length, 200);
+  // Saved from the settings: other fields of "output" kept, empty values removed.
+  const dir = path.join(root, 'tr');
+  fs.writeFileSync(path.join(dir, 'bot.json'), JSON.stringify({ agent: 'claude', output: { autoCopy: true, later: 1 } }), { mode: 0o600 });
+  assert.deepEqual(saveBot(dir, { starters: ['A', 'B'], autoCopy: false }, { agents: AGENTS }), {});
+  const j = JSON.parse(fs.readFileSync(path.join(dir, 'bot.json'), 'utf8'));
+  assert.deepEqual([j.starters, j.output], [['A', 'B'], { later: 1 }]);
+  saveBot(dir, { starters: [] }, { agents: AGENTS });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'bot.json'), 'utf8')).starters, undefined);
+  assert.ok(saveBot(dir, { starters: 'A' }, { agents: AGENTS }).errors.starters);
+  assert.ok(saveBot(dir, { autoCopy: 1 }, { agents: AGENTS }).errors.autoCopy);
+  // A sheet or a draft may carry them.
+  const d = parseDraft('{"label":"A","soul":"B","starters":["Go"],"autoCopy":true}').draft;
+  assert.deepEqual([d.starters, d.autoCopy], [['Go'], true]);
+  assert.deepEqual(parseDraft('{"label":"A","soul":"B","starters":"Go"}').draft.starters, []);
+});
+
 test('bots: a memory/ note writable by others is refused (POSIX)', { skip: !POSIX && 'no POSIX permissions on Windows' }, () => {
   const root = tmp();
   const dir = makeBot(root, 'ops');
@@ -525,6 +554,8 @@ test('example bots: copied once, valid, in the language of the interface', () =>
       assert.equal(b.maxMode, b.id === 'commit' ? 'edit' : 'read', b.id);
       assert.deepEqual(b.allow, b.id === 'commit' ? ['git add', 'git commit'] : [], b.id);
       assert.match(b.soul, /## (Sécurité|Safety)/, `${b.id}: safety rules`);
+      assert.ok(b.starters.length >= 2, `${b.id}: suggestions`);
+      assert.equal(b.autoCopy, ['trad', 'translate', 'correcteur', 'proofread'].includes(b.id), `${b.id}: answer copied`);
       // Memory: on for the bots that learn your conventions, off for the ones that should not change.
       assert.equal(b.memoryOn, ['commit', 'review', 'relecteur'].includes(b.id), `${b.id}: memory`);
       assert.ok(b.soul.length > 200 && b.soul.length < (b.id === 'bot-maker' ? 3500 : 1500), `${b.id}: short personality`);

@@ -43,6 +43,7 @@ function paths(env = process.env, home = os.homedir(), platform = process.platfo
 const DEFAULTS = {
   shortcut: 'Control+Alt+Space',
   selectionShortcut: 'Control+Alt+Shift+Space', // asks about the text selected elsewhere
+  selectionBot: null, // bot the selection goes to (its id), null: the tab's
   defaultAgent: 'claude',
   defaultMode: 'read',
   allowAutoMode: false,
@@ -157,6 +158,7 @@ function loadConfig(file, { systemLangs = null } = {}) {
   else if (u.shortcut === false) cfg.shortcut = null;
   if (typeof u.selectionShortcut === 'string' && /^[\w+ ]{1,40}$/.test(u.selectionShortcut)) cfg.selectionShortcut = u.selectionShortcut;
   else if (u.selectionShortcut === false) cfg.selectionShortcut = null;
+  if (typeof u.selectionBot === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(u.selectionBot)) cfg.selectionBot = u.selectionBot;
   if (typeof u.defaultAgent === 'string') cfg.defaultAgent = u.defaultAgent;
   if (MODE_ORDER.includes(u.defaultMode)) {
     // Never start directly in autonomous mode.

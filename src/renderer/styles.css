@@ -1445,3 +1445,21 @@ kbd {
 .tk-remember { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .tk-remember-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .tk-remembered { color: var(--ok); font-size: 12px; font-weight: 600; }
+
+/* Suggested first requests of a bot, in an empty tab. */
+.starters { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 10px; }
+.starter {
+  max-width: 100%;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 450 12.5px/1.3 var(--font);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.starter:hover, .starter:focus-visible { border-color: var(--agent); outline: none; }
