@@ -451,7 +451,7 @@ test('pull request: pushed to origin (never forced), opened with gh; no gh or no
   const noGh = await pushAndOpenPr({ ...base, gh: null, ghError: 'not in PATH' });
   assert.equal(noGh.pushed, true);
   assert.match(noGh.error, /gh \(GitHub CLI\) was not found/);
-  assert.ok(git(GIT, ['rev-parse', '--verify', 'refs/heads/aska/node-26/1'], remote).ok, 'on the remote');
+  assert.ok(git(GIT, ['--git-dir', remote, 'rev-parse', '--verify', 'refs/heads/aska/node-26/1'], root).ok, 'on the remote');
   assert.deepEqual(noGh.steps.map((s) => s.argv), [['push', '-u', 'origin', 'aska/node-26/1']]);
 
   // A fake gh: its arguments and stdin are checked, its URL is kept.
