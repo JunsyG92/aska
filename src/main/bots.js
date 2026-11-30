@@ -773,6 +773,128 @@ function importAvatar(botDir, file, { nativeImage }) {
   }
 }
 
+// ---------- export and import of a bot (.askabot) ----------
+
+const BOT_FILE_MAX = 2 * 1024 * 1024; // bytes of a .askabot file
+const BOT_FILE_VERSION = 1;
+
+/** The avatar picture added by hand, as stored: { type, data } (PNG in base64, SVG as text), or null. */
+function avatarFile(dir) {
+  const png = readOwnedFile(path.join(dir, 'avatar.png'), PNG_MAX);
+  if (png.data) return { type: 'png', data: png.data.toString('base64') };
+  const svg = readOwnedFile(path.join(dir, 'avatar.svg'), SVG_MAX);
+  if (!svg.data) return null;
+  const clean = sanitizeSvg(svg.data.toString('utf8'));
+  return clean.error ? null : { type: 'svg', data: clean.svg };
+}
+
+/**
+ * A bot as one JSON file (.askabot): what the settings edit, its picture, and
+ * its memory (MEMORY.md and memory/) only when withMemory. Never its folder,
+ * nor what was allowed for it on this computer.
+ */
+function exportBot(bot, { withMemory = false } = {}) {
+  const out = {
+    askabot: BOT_FILE_VERSION,
+    label: bot.label,
+    description: bot.description || '',
+    agent: bot.agent,
+    model: typeof bot.model === 'string' ? bot.model : undefined,
+    color: bot.ownColor ? bot.color : undefined,
+    maxMode: bot.maxMode,
+    allow: bot.allow || [],
+    memory: bot.memoryOn !== false,
+    starters: bot.starters || [],
+    autoCopy: !!bot.autoCopy,
+    avatar: bot.avatar || {},
+    image: avatarFile(bot.dir) || undefined,
+    soul: bot.soul,
+  };
+  if (withMemory) {
+    out.memoryText = bot.memoryAll || '';
+    out.notes = (bot.topics || []).map((tp) => ({ name: tp.name, text: tp.text }));
+  }
+  return JSON.stringify(out, null, 2) + '\n';
+}
+
+/**
+ * Reads a .askabot file, checked field by field as a bot.json, SOUL.md and
+ * MEMORY.md would be. Nothing is written: the settings show it to be reviewed.
+ * The bot starts read-only: the mode the file asks for is only reported.
+ * Returns { bot, asked: { maxMode, refused } } or { error }.
+ */
+function parseBotFile(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length > BOT_FILE_MAX) return { error: t('bots.import.tooBig', { max: BOT_FILE_MAX / 1024 / 1024 }) };
+  let j;
+  try {
+    j = JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return { error: t('bots.import.invalid') };
+  }
+  if (!j || typeof j !== 'object' || Array.isArray(j) || j.askabot !== BOT_FILE_VERSION) return { error: t('bots.import.invalid') };
+  const text = (v, max) => (typeof v === 'string' && !v.includes('\0') ? v.trim().slice(0, max) : '');
+  const label = text(j.label, 24);
+  const soul = typeof j.soul === 'string' && !j.soul.includes('\0') ? j.soul.trim() : '';
+  if (!label || !soul) return { error: t('bots.import.invalid') };
+  if (soul.length > SOUL_MAX) return { error: t('bots.soulTooLong', { id: label, length: soul.length, max: SOUL_MAX }) };
+  const a = j.avatar && typeof j.avatar === 'object' && !Array.isArray(j.avatar) ? j.avatar : {};
+  const avatar = {};
+  if (Number.isInteger(a.variant) && a.variant >= 0 && a.variant < 10000) avatar.variant = a.variant;
+  if (a.shape === 'auto' || SHAPES.includes(a.shape)) avatar.shape = a.shape;
+  if (a.emblem === 'auto' || a.emblem === 'none' || EMBLEMS.includes(a.emblem)) avatar.emblem = a.emblem;
+  const allow = cleanAllow(Array.isArray(j.allow) ? j.allow : []);
+  // The picture: a PNG checked by its signature, an SVG cleaned.
+  let image = null;
+  if (j.image && typeof j.image === 'object' && typeof j.image.data === 'string') {
+    if (j.image.type === 'png') {
+      const b = Buffer.from(j.image.data, 'base64');
+      if (b.length <= PNG_MAX && b.subarray(0, 4).equals(PNG_SIG)) image = { type: 'png', data: b };
+    } else if (j.image.type === 'svg' && j.image.data.length <= SVG_MAX) {
+      const clean = sanitizeSvg(j.image.data);
+      if (!clean.error) image = { type: 'svg', data: clean.svg };
+    }
+  }
+  const bot = {
+    label,
+    description: text(j.description, 120),
+    agent: typeof j.agent === 'string' && ID_RE.test(j.agent) ? j.agent : null,
+    model: isModel(j.model) ? j.model : null,
+    color: typeof j.color === 'string' && COLOR_RE.test(j.color) ? j.color.toLowerCase() : null,
+    soul,
+    avatar,
+    image,
+    allow: allow.allow,
+    memoryOn: j.memory === true,
+    starters: cleanStarters(j.starters) || [],
+    autoCopy: j.autoCopy === true,
+    memoryText: null,
+    notes: [],
+  };
+  // The memory, when the file has it: the same limits as in the settings.
+  if (typeof j.memoryText === 'string' && j.memoryText.trim() && !j.memoryText.includes('\0')) {
+    if (j.memoryText.length > MEMORY_FILE_MAX) return { error: t('bots.memory.tooBig', { length: j.memoryText.length, max: MEMORY_FILE_MAX }) };
+    bot.memoryText = j.memoryText.trim();
+  }
+  if (Array.isArray(j.notes)) {
+    for (const n of j.notes.slice(0, TOPICS_MAX)) {
+      if (n && typeof n.name === 'string' && TOPIC_RE.test(n.name) && typeof n.text === 'string' && n.text.trim() && !n.text.includes('\0')) {
+        bot.notes.push({ name: n.name, text: n.text.trim().slice(0, TOPIC_MAX) });
+      }
+    }
+  }
+  const asked = { maxMode: MODE_ORDER.includes(j.maxMode) ? j.maxMode : 'read', refused: allow.refused };
+  return { bot, asked };
+}
+
+/** Writes what a .askabot file brings beyond the settings' fields: picture, memory, notes. */
+function writeImported(dir, bot) {
+  if (bot.image) {
+    writePrivate(path.join(dir, bot.image.type === 'png' ? 'avatar.png' : 'avatar.svg'), bot.image.data);
+  }
+  if (bot.memoryText) writePrivate(path.join(dir, 'MEMORY.md'), bot.memoryText + '\n');
+  for (const n of bot.notes) writePrivate(path.join(dir, 'memory', `${n.name}.md`), n.text + '\n');
+}
+
 /** Back to the generated avatar. */
 function clearAvatar(botDir) {
   for (const f of ['avatar.png', 'avatar.svg']) fs.rmSync(path.join(botDir, f), { force: true });
@@ -1051,4 +1173,4 @@ function fingerprint(text) {
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 
-module.exports = { cleanStarters, STARTERS_MAX, MAKER_ID, botSheets, loadBotFrom, COLOR_RE, isRemote, draftPrompt, parseDraft, DESCRIPTION_MAX, cleanAllow, loadBots, saveBot, createBot, deleteBot, idFromLabel, seedBots, sanitizeSvg, importAvatar, clearAvatar, recentEntries, systemText, botBlock, fingerprint, invocationFor, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, loadTopics, topicsIn, topicDocs, exportMemory, TOPICS_MAX, TOPIC_MAX, SOUL_WARN, SOUL_MAX, MEMORY_MAX, MEMORY_FILE_MAX, ENTRY_MAX };
+module.exports = { exportBot, parseBotFile, writeImported, BOT_FILE_MAX, cleanStarters, STARTERS_MAX, MAKER_ID, botSheets, loadBotFrom, COLOR_RE, isRemote, draftPrompt, parseDraft, DESCRIPTION_MAX, cleanAllow, loadBots, saveBot, createBot, deleteBot, idFromLabel, seedBots, sanitizeSvg, importAvatar, clearAvatar, recentEntries, systemText, botBlock, fingerprint, invocationFor, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, loadTopics, topicsIn, topicDocs, exportMemory, TOPICS_MAX, TOPIC_MAX, SOUL_WARN, SOUL_MAX, MEMORY_MAX, MEMORY_FILE_MAX, ENTRY_MAX };
