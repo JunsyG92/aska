@@ -318,6 +318,27 @@ test('import (.askabot): a file is checked as a bot, nothing it asks for is gran
   assert.equal(parse({ ...base, image: { type: 'png', data: Buffer.from('<svg/>').toString('base64') } }).bot.image, null);
 });
 
+test('bots: a global shortcut of its own (bot.json "shortcut")', () => {
+  const { saveBot } = require('../src/main/bots');
+  const root = tmp();
+  makeBot(root, 'tr', { agent: 'claude', shortcut: 'ctrl+alt+t' });
+  makeBot(root, 'off', { agent: 'claude', shortcut: false });
+  makeBot(root, 'bad', { agent: 'claude', shortcut: 'T' });
+  const r = load(root);
+  assert.equal(r.bots.tr.shortcut, 'Control+Alt+T', 'written as an Electron accelerator');
+  assert.equal(r.bots.off.shortcut, null);
+  assert.equal(r.bots.bad.shortcut, null);
+  warned(r, /"bad".*shortcut/);
+  const dir = path.join(root, 'tr');
+  assert.deepEqual(saveBot(dir, { shortcut: 'Super+F9' }, { agents: AGENTS }), {});
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'bot.json'), 'utf8')).shortcut, 'Super+F9');
+  assert.ok(saveBot(dir, { shortcut: 'Shift+A' }, { agents: AGENTS }).errors.shortcut, 'Shift alone is not enough');
+  saveBot(dir, { shortcut: '' }, { agents: AGENTS });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'bot.json'), 'utf8')).shortcut, undefined);
+  // Never exported: a shortcut belongs to this computer.
+  assert.equal(JSON.parse(require('../src/main/bots').exportBot(load(root).bots.tr)).shortcut, undefined);
+});
+
 test('bots: a memory/ note writable by others is refused (POSIX)', { skip: !POSIX && 'no POSIX permissions on Windows' }, () => {
   const root = tmp();
   const dir = makeBot(root, 'ops');
