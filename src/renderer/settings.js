@@ -992,7 +992,7 @@
     window.addEventListener('keydown', onCaptureKey, true);
   }
 
-  async function open() {
+  async function open(openWith = {}) {
     [data, botData] = await Promise.all([opts.api.getSettings(), opts.api.listBots()]);
     draft = clone(data.values);
     errors = {};
@@ -1006,9 +1006,36 @@
     armedClose = false;
     message = { text: '', kind: '' };
     page = 'general';
+    if (openWith && typeof openWith.proposal === 'string') await loadProposal(openWith.proposal);
     render();
     const first = root.querySelector('.set-body select, .set-body input, .set-body button');
     if (first) first.focus();
+  }
+
+  // A sheet of the bot maker: a new bot to create, or the changes of an
+  // existing one, put in the form. Nothing is saved before "Create" or "Save".
+  async function loadProposal(text) {
+    const r = await opts.api.botProposal(text);
+    page = 'bots';
+    if (r.error) {
+      message = { text: r.error, kind: 'err' };
+      return;
+    }
+    const p = r.draft;
+    // Asking for more than reading, or for commands: said plainly.
+    const risky = p.maxMode !== 'read' || p.allow.length;
+    const warn = risky ? ' ' + t('settings.bots.proposalRights', { mode: opts.modeLabel(p.maxMode), commands: p.allow.join(', ') || '—' }) : '';
+    const target = r.target ? botList().find((b) => b.id === r.target) : null;
+    if (target) {
+      botSel = target.id;
+      const d = draftOf(target);
+      Object.assign(d, { label: p.label, description: p.description, soul: p.soul, maxMode: p.maxMode, allow: p.allow.join(', ') });
+      if (RANK.indexOf(d.mode) > RANK.indexOf(p.maxMode)) d.mode = p.maxMode;
+      message = { text: t('settings.bots.proposalChange', { bot: target.label }) + warn, kind: risky ? 'warn' : '' };
+    } else {
+      creating = { label: p.label, describe: '', busy: false, proposal: { ...p, allow: p.allow.join(', ') } };
+      message = { text: t('settings.bots.proposalNew') + warn, kind: risky ? 'warn' : '' };
+    }
   }
 
   /** Esc: closes, unless there are unsaved changes (first Esc warns, the second discards). */

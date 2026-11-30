@@ -12,7 +12,7 @@ const { discoverModels } = require('./models');
 const src = require('./sources');
 const { shouldNotify, notificationContent, createNotifier } = require('./notify');
 const { Tabs } = require('./tabs');
-const { isRemote, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, topicsIn, topicDocs, exportMemory, loadBots, saveBot, createBot, deleteBot, draftPrompt, parseDraft, DESCRIPTION_MAX, seedBots, systemText, fingerprint, invocationFor, importAvatar, clearAvatar } = require('./bots');
+const { MAKER_ID, botSheets, isRemote, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, topicsIn, topicDocs, exportMemory, loadBots, saveBot, createBot, deleteBot, draftPrompt, parseDraft, DESCRIPTION_MAX, seedBots, systemText, fingerprint, invocationFor, importAvatar, clearAvatar } = require('./bots');
 const sec = require('./security');
 const { runAgent } = require('./runner');
 const { resolveLaunch, buildCommand, extendedPath, commandLineExcess } = require('./launch');
@@ -825,6 +825,8 @@ function startRun(req, loaded = []) {
   // this request or an earlier one to this bot: sent as documents.
   const topics = bot ? topicsIn(bot, [...conv.turns.filter((x) => x.bot === bot.id).map((x) => x.prompt), prompt]) : [];
   if (topics.length) loaded = [...loaded, ...topicDocs(topics)];
+  // The bot maker: the bots named with "@id", to change them (their public fields).
+  if (bot && bot.id === MAKER_ID) loaded = [...loaded, ...botSheets([...conv.turns.filter((x) => x.bot === bot.id).map((x) => x.prompt), prompt], bots)];
   const docs = src.buildSourcesBlock(loaded, src.budgetFor(agent));
   const docsHash = src.blockHash(docs);
   // A session that was given documents since removed is not resumed: it would still use them.
@@ -1348,6 +1350,15 @@ function registerIpc() {
     if (!res.ok && !answer.trim()) return { error: t('bots.draft.failed', { agent: agent.label, error: res.error || (res.stderrTail || '').slice(-300) || res.reason }) };
     const d = parseDraft(answer);
     return d.error ? { error: d.error } : { draft: d.draft, agent: agent.label };
+  });
+  // A sheet written by the bot maker in a conversation: checked as a draft, then
+  // shown in the settings to be reviewed. Nothing is written here.
+  handle('aska:bot-proposal', (text) => {
+    if (typeof text !== 'string' || text.length > 40000) return { error: t('bots.draft.unreadable') };
+    const d = parseDraft(text);
+    if (d.error) return d;
+    const target = d.draft.id && Object.hasOwn(bots, d.draft.id) ? d.draft.id : null;
+    return { draft: d.draft, target };
   });
   handle('aska:bot-draft-cancel', () => {
     if (draftRun) draftRun.cancel();

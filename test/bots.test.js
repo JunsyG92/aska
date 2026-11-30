@@ -474,7 +474,8 @@ test('example bots: copied once, valid, in the language of the interface', () =>
   for (const lang of ['fr', 'en']) {
     const dir = path.join(tmp(), 'bots');
     const ids = seedBots(dir, { lang, agent: 'codex' });
-    assert.equal(ids.length, 5, lang);
+    assert.equal(ids.length, 6, lang);
+    assert.ok(ids.includes('bot-maker'), 'the bot maker, in every language');
     assert.ok(fs.existsSync(path.join(dir, '.seeded')));
     const r = load(dir);
     assert.deepEqual(r.warnings, [], `${lang}: no warning`);
@@ -486,7 +487,7 @@ test('example bots: copied once, valid, in the language of the interface', () =>
       assert.equal(b.maxMode, b.id === 'commit' ? 'edit' : 'read', b.id);
       assert.deepEqual(b.allow, b.id === 'commit' ? ['git add', 'git commit'] : [], b.id);
       assert.match(b.soul, /## (Sécurité|Safety)/, `${b.id}: safety rules`);
-      assert.ok(b.soul.length > 200 && b.soul.length < 1500, `${b.id}: short personality`);
+      assert.ok(b.soul.length > 200 && b.soul.length < (b.id === 'bot-maker' ? 3500 : 1500), `${b.id}: short personality`);
       assert.ok(b.description);
     }
     if (POSIX) assert.equal(fs.statSync(path.join(dir, ids[0], 'SOUL.md')).mode & 0o777, 0o600);
@@ -507,7 +508,7 @@ test('example bots: never again, nothing overwritten, a deleted bot stays delete
   // A bot of the user with the same id as an example: kept as it is.
   makeBot(dir, 'trad', { agent: 'claude', label: 'Mine' }, 'My own soul.');
   const first = seedBots(dir, { lang: 'fr' });
-  assert.equal(first.length, 4);
+  assert.equal(first.length, 5);
   assert.ok(!first.includes('trad'));
   assert.equal(fs.readFileSync(path.join(dir, 'trad', 'SOUL.md'), 'utf8'), 'My own soul.');
   assert.equal(load(dir).bots.trad.label, 'Mine');
@@ -518,8 +519,46 @@ test('example bots: never again, nothing overwritten, a deleted bot stays delete
   assert.deepEqual(seedBots(dir, { lang: 'fr' }), []);
   assert.ok(!fs.existsSync(path.join(dir, 'commit')));
   assert.equal(fs.readFileSync(soul, 'utf8'), 'Edited.', 'edits kept');
+  // Every example offered is listed, the user's "trad" too: never offered again.
+  assert.deepEqual(fs.readFileSync(path.join(dir, '.seeded'), 'utf8').trim().split('\n').sort(), ['bot-maker', 'commit', 'explain', 'proofread', 'review', 'translate']);
+  assert.deepEqual(seedBots(dir, { lang: 'en' }), [], 'another language: the same examples are not offered again');
   // No examples shipped: nothing done, no error.
   assert.deepEqual(seedBots(path.join(tmp(), 'b2'), { source: path.join(tmp(), 'none') }), []);
+});
+
+test('example bots: an example added by a later version is copied once', () => {
+  // Seeded by an older Aska: a date in ".seeded", the five first examples.
+  const dir = path.join(tmp(), 'bots');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '.seeded'), '2026-11-26T10:00:00.000Z\n');
+  makeBot(dir, 'trad');
+  assert.deepEqual(seedBots(dir, { lang: 'fr' }), ['bot-maker'], 'only the new one; deleted first examples stay deleted');
+  assert.ok(!fs.existsSync(path.join(dir, 'commit')));
+  // Deleted after that: not copied again.
+  fs.rmSync(path.join(dir, 'bot-maker'), { recursive: true });
+  assert.deepEqual(seedBots(dir, { lang: 'fr' }), []);
+  assert.deepEqual(seedBots(dir, { lang: 'en' }), [], 'another language: the same examples, under other ids, are not offered again');
+});
+
+test('bot maker: sheets of the bots named with @id, a proposal parsed with its id', () => {
+  const { botSheets, parseDraft, MAKER_ID } = require('../src/main/bots');
+  assert.equal(MAKER_ID, 'bot-maker');
+  const bots = {
+    trad: { id: 'trad', label: 'Traducteur', description: 'Traduit', maxMode: 'read', allow: [], soul: 'Tu traduis.', memory: '- secret', topics: [{ name: 'x', text: 'y' }] },
+    'bot-maker': { id: 'bot-maker', label: 'Bot maker', soul: 'x' },
+  };
+  const docs = botSheets(['make @trad more formal, and @nope, @bot-maker', 'again @trad'], bots);
+  assert.equal(docs.length, 1);
+  assert.deepEqual(docs[0].source, { kind: 'bot', path: '@trad' });
+  assert.deepEqual(JSON.parse(docs[0].text), { id: 'trad', label: 'Traducteur', description: 'Traduit', maxMode: 'read', allow: [], soul: 'Tu traduis.' });
+  assert.doesNotMatch(docs[0].text, /secret/, 'never the memory');
+  assert.deepEqual(botSheets(['no mention'], bots), []);
+  const answer = 'Voici la fiche :\n\n```askabot\n{"id":"trad","label":"Traducteur","soul":"Tu traduis poliment.","maxMode":"auto","allow":["git add","rm -rf"]}\n```\n';
+  const d = parseDraft(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1)).draft;
+  assert.equal(d.id, 'trad');
+  assert.equal(d.maxMode, 'read', 'never auto from a sheet');
+  assert.deepEqual(d.allow, ['git add'], 'commands checked as in the settings');
+  assert.equal(parseDraft('{"id":"../x","label":"A","soul":"B"}').draft.id, undefined, 'an invalid id is dropped');
 });
 
 // ---------- avatar added by hand (ticket 07) ----------
