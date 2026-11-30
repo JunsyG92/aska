@@ -1101,7 +1101,7 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     await page.keyboard.press('Enter');
     await page.waitForSelector('.set-bot.active[data-bot="relecteur"]');
     assert.match(await page.textContent('.set-message'), /Bot créé : @relecteur/);
-    assert.deepEqual(newBotJson(), { label: 'Relecteur', agent: 'claude', mode: 'read', maxMode: 'read' }, 'default agent, read-only');
+    assert.deepEqual(newBotJson(), { label: 'Relecteur', agent: 'claude', mode: 'read', maxMode: 'read', memory: false }, 'default agent, read-only, no memory');
     assert.match(await page.inputValue('[data-focus-key="bot-soul"]'), /Tu es Relecteur/);
     await page.fill('[data-focus-key="bot-soul"]', 'Tu relis du code.');
     await saveSettings();
@@ -1148,7 +1148,7 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     const drafted = JSON.parse(fs.readFileSync(path.join(P.bots, 'notes-de-reunion', 'bot.json'), 'utf8'));
     assert.deepEqual(drafted, {
       label: 'Notes de réunion', agent: 'claude', mode: 'read', maxMode: 'edit', description: 'Résume mes notes de réunion en Markdown',
-      avatar: { emblem: 'pen' }, allow: ['git add'],
+      avatar: { emblem: 'pen' }, allow: ['git add'], memory: false,
     });
     assert.equal(fs.readFileSync(path.join(P.bots, 'notes-de-reunion', 'SOUL.md'), 'utf8'), '# Notes\n\nTu résumes mes notes, en listes courtes.\n');
     await page.keyboard.press('Escape');

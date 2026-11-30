@@ -3,5 +3,8 @@
   "description": "Crée ou modifie un bot en te posant quelques questions",
   "mode": "read",
   "maxMode": "read",
-  "avatar": { "emblem": "star" }
+  "avatar": {
+    "emblem": "star"
+  },
+  "memory": false
 }
