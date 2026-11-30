@@ -1,0 +1,7 @@
+{
+  "label": "Bot maker",
+  "description": "Creates or changes a bot by asking you a few questions",
+  "mode": "read",
+  "maxMode": "read",
+  "avatar": { "emblem": "star" }
+}

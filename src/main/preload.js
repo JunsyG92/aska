@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld('aska', {
   openBotFolder: (id) => ipcRenderer.invoke('aska:bot-open-folder', id),
   createBot: (req) => ipcRenderer.invoke('aska:bot-create', req),
   draftBot: (description) => ipcRenderer.invoke('aska:bot-draft', description),
+  botProposal: (text) => ipcRenderer.invoke('aska:bot-proposal', text),
   cancelBotDraft: () => ipcRenderer.invoke('aska:bot-draft-cancel'),
   deleteBot: (id) => ipcRenderer.invoke('aska:bot-delete', id),
   remember: (botId, text) => ipcRenderer.invoke('aska:bot-remember', { botId, text }),

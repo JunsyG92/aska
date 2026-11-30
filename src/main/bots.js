@@ -732,23 +732,44 @@ function clearAvatar(botDir) {
 const EXAMPLES = path.join(__dirname, '..', '..', 'assets', 'bots');
 const SEEDED = '.seeded';
 
+// The examples of the first versions, offered before ".seeded" listed them.
+const FIRST_EXAMPLES = ['commit', 'explain', 'proofread', 'review', 'translate'];
+// An example has another id in French: recorded under its English one, so that
+// a change of language does not offer the same examples again.
+const EXAMPLE_KEY = { trad: 'translate', correcteur: 'proofread', explique: 'explain', relecteur: 'review' };
+const exampleKey = (id) => (Object.hasOwn(EXAMPLE_KEY, id) ? EXAMPLE_KEY[id] : id);
+
+/** Examples already offered: the ids listed in ".seeded"; an older marker (a date) means the first ones. */
+function seededIds(dir) {
+  let text;
+  try {
+    text = fs.readFileSync(path.join(dir, SEEDED), 'utf8');
+  } catch {
+    return null; // never seeded
+  }
+  const ids = text.split('\n').map((l) => l.trim()).filter((l) => ID_RE.test(l)).map(exampleKey);
+  return new Set(ids.length ? ids : FIRST_EXAMPLES);
+}
+
 /**
- * Copies the example bots into dir, once (marker file ".seeded"), in the
- * interface's language, for the default agent. Never overwrites a folder that
- * exists, and does nothing once done: a bot deleted by the user stays deleted,
- * and an update of Aska never touches them.
+ * Copies the example bots into dir, in the interface's language, for the
+ * default agent. Each example is offered once (".seeded" lists them): a bot
+ * deleted by the user stays deleted, an update of Aska never touches the ones
+ * copied, and an example added by a later version is copied once.
+ * Never overwrites a folder that exists.
  * Returns the ids copied ([] when nothing was done).
  */
 function seedBots(dir, { lang = 'en', agent = 'claude', source = EXAMPLES } = {}) {
-  if (fs.existsSync(path.join(dir, SEEDED))) return [];
+  const offered = seededIds(dir) || new Set();
   const from = fs.existsSync(path.join(source, lang)) ? path.join(source, lang) : path.join(source, 'en');
   const copied = [];
   let ids = [];
   try {
-    ids = fs.readdirSync(from).filter((id) => ID_RE.test(id));
+    ids = fs.readdirSync(from).filter((id) => ID_RE.test(id) && !offered.has(exampleKey(id)));
   } catch {
     return copied; // no examples (partial install): nothing to copy
   }
+  if (!ids.length) return copied;
   try {
     ensurePrivateDir(dir);
     for (const id of ids) {
@@ -764,7 +785,8 @@ function seedBots(dir, { lang = 'en', agent = 'claude', source = EXAMPLES } = {}
       writePrivate(path.join(target, 'SOUL.md'), fs.readFileSync(path.join(from, id, 'SOUL.md'), 'utf8'));
       copied.push(id);
     }
-    writePrivate(path.join(dir, SEEDED), `${new Date().toISOString()}\n`);
+    // Every example offered, copied or not (a folder of that name existed): never offered again.
+    writePrivate(path.join(dir, SEEDED), [...new Set([...offered, ...ids.map(exampleKey)])].join('\n') + '\n');
   } catch { /* read-only home…: the bots are optional, Aska starts anyway */ }
   return copied;
 }
@@ -873,8 +895,31 @@ function parseDraft(answer) {
       emblem: j.emblem === 'none' || EMBLEMS.includes(j.emblem) ? j.emblem : 'auto',
       maxMode: j.maxMode === 'edit' ? 'edit' : 'read', // never auto from a draft
       allow: cleanAllow(j.allow).allow.slice(0, 4),
+      // A change to an existing bot (the bot maker): its id.
+      ...(typeof j.id === 'string' && ID_RE.test(j.id) ? { id: j.id } : {}),
     },
   };
+}
+
+// ---------- the bot maker (an example bot) ----------
+
+const MAKER_ID = 'bot-maker';
+
+/**
+ * Bots a request to the bot maker names with "@id" (to change them): their
+ * public fields as documents (never their memory). texts: the request and the
+ * earlier ones to the bot maker in the conversation.
+ */
+function botSheets(texts, bots) {
+  const ids = new Set();
+  for (const x of texts) if (typeof x === 'string') for (const m of x.matchAll(/@([a-z][a-z0-9_-]{0,31})/g)) ids.add(m[1]);
+  return [...ids]
+    .filter((id) => id !== MAKER_ID && Object.hasOwn(bots, id))
+    .map((id) => {
+      const b = bots[id];
+      const sheet = { id, label: b.label, description: b.description || '', maxMode: b.maxMode, allow: b.allow || [], soul: b.soul };
+      return { source: { kind: 'bot', path: `@${id}` }, title: b.label, text: JSON.stringify(sheet, null, 2) };
+    });
 }
 
 // ---------- compacting a bot's memory (settings) ----------
@@ -950,4 +995,4 @@ function fingerprint(text) {
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 
-module.exports = { loadBotFrom, COLOR_RE, isRemote, draftPrompt, parseDraft, DESCRIPTION_MAX, cleanAllow, loadBots, saveBot, createBot, deleteBot, idFromLabel, seedBots, sanitizeSvg, importAvatar, clearAvatar, recentEntries, systemText, botBlock, fingerprint, invocationFor, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, loadTopics, topicsIn, topicDocs, exportMemory, TOPICS_MAX, TOPIC_MAX, SOUL_WARN, SOUL_MAX, MEMORY_MAX, MEMORY_FILE_MAX, ENTRY_MAX };
+module.exports = { MAKER_ID, botSheets, loadBotFrom, COLOR_RE, isRemote, draftPrompt, parseDraft, DESCRIPTION_MAX, cleanAllow, loadBots, saveBot, createBot, deleteBot, idFromLabel, seedBots, sanitizeSvg, importAvatar, clearAvatar, recentEntries, systemText, botBlock, fingerprint, invocationFor, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, loadTopics, topicsIn, topicDocs, exportMemory, TOPICS_MAX, TOPIC_MAX, SOUL_WARN, SOUL_MAX, MEMORY_MAX, MEMORY_FILE_MAX, ENTRY_MAX };

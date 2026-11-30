@@ -100,7 +100,8 @@
       const sel = '[data-' + data.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()) + ']';
       for (const n of document.querySelectorAll(sel)) n.setAttribute(attr, t(n.dataset[data]));
     }
-    document.querySelectorAll('.code-copy').forEach((b) => { b.textContent = t('copy'); });
+    document.querySelectorAll('.code-copy:not(.code-review)').forEach((b) => { b.textContent = t('copy'); });
+    document.querySelectorAll('.code-review').forEach((b) => { b.textContent = t('botMaker.review'); });
     document.querySelectorAll('.turn .meta').forEach((m) => { m.dataset.cancelled = t('cancelled'); });
     syncMiniLabels();
     syncWideLabels();
@@ -502,6 +503,21 @@
     submit(undefined, turn.prompt);
   }
 
+  // A sheet of the bot maker (code block "askabot"): a button opens it in the
+  // settings, to be reviewed; nothing is created from the conversation itself.
+  const MAKER = 'bot-maker';
+  function decorateProposals(answerEl, turn) {
+    if (!turn || turn.bot !== MAKER || turn.status !== 'ok') return;
+    for (const box of answerEl.querySelectorAll('.codeblock')) {
+      const lang = box.querySelector('.code-lang');
+      if (!lang || lang.textContent !== 'askabot') continue;
+      const btn = el('button', 'code-copy code-review', t('botMaker.review'));
+      btn.type = 'button';
+      btn.dataset.action = 'bot-proposal';
+      box.querySelector('.code-head').insertBefore(btn, box.querySelector('.code-head .code-copy'));
+    }
+  }
+
   function addTurn(t, isStatic, isLast) {
     const node = el('article', 'turn' + (isStatic ? ' static' : ''));
     node.style.setProperty('--agent', t.color);
@@ -510,6 +526,7 @@
     fillMeta(meta, t);
     const answerEl = el('div', 'output');
     if (t.answer) answerEl.append(window.renderMarkdown(t.answer));
+    decorateProposals(answerEl, t);
     node.append(el('div', 'q', t.prompt), meta, answerEl);
     if (t.notice) node.append(noticeEl(t, isLast));
     thread.append(node);
@@ -884,6 +901,7 @@
     live.text = turn.answer || live.text;
     autoWide();
     renderLive();
+    decorateProposals(live.answerEl, turn);
     live.node.classList.remove('live');
     live.node.dataset.status = turn.status;
     fillMeta(live.meta, turn);
@@ -1469,7 +1487,7 @@
     setKeys();
   }
 
-  async function showSettings(on) {
+  async function showSettings(on, openWith) {
     if (on && view === 'settings') return;
     if (on && srcOpen) closeSources(true);
     if (on && view === 'history') await showHistory(false);
@@ -1482,7 +1500,7 @@
     panel.classList.toggle('in-settings', on); // no tabs, chips or history while editing
     if (on) {
       setStatus('');
-      await window.AskaSettings.open();
+      await window.AskaSettings.open(openWith);
     } else {
       scrollEnd(true);
       input.focus();
@@ -1546,6 +1564,11 @@
     if (a) {
       e.preventDefault();
       api.openUrl(a.href);
+      return;
+    }
+    const review = e.target.closest('.code-review');
+    if (review) {
+      showSettings(true, { proposal: review.closest('.codeblock').querySelector('pre code').textContent });
       return;
     }
     const btn = e.target.closest('.code-copy');
