@@ -258,6 +258,66 @@ test('bots: suggestions (starters) and copying the answer (output.autoCopy)', ()
   assert.deepEqual(parseDraft('{"label":"A","soul":"B","starters":"Go"}').draft.starters, []);
 });
 
+test('export and import (.askabot): round trip, memory only when asked, picture', () => {
+  const { exportBot, parseBotFile, writeImported } = require('../src/main/bots');
+  const root = tmp();
+  const dir = makeBot(root, 'tr', { agent: 'claude', label: 'Trad', description: 'Translates', model: 'haiku', color: '#112233', maxMode: 'edit', allow: ['git add'], memory: true, starters: ['Go'], output: { autoCopy: true }, avatar: { variant: 3, shape: 'dome', emblem: 'translation' } }, 'You translate.', '- 2026-11-30 : formal');
+  fs.mkdirSync(path.join(dir, 'memory'));
+  fs.writeFileSync(path.join(dir, 'memory', 'api.md'), 'Base URL is /v2.', { mode: 0o600 });
+  fs.writeFileSync(path.join(dir, 'avatar.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>', { mode: 0o600 });
+  const bot = load(root).bots.tr;
+  const plain = JSON.parse(exportBot(bot));
+  assert.equal(plain.askabot, 1);
+  assert.deepEqual([plain.label, plain.agent, plain.model, plain.color, plain.maxMode, plain.allow, plain.memory, plain.starters, plain.autoCopy], ['Trad', 'claude', 'haiku', '#112233', 'edit', ['git add'], true, ['Go'], true]);
+  assert.equal(plain.image.type, 'svg');
+  assert.ok(!('memoryText' in plain) && !('notes' in plain), 'no memory unless asked');
+  assert.ok(!('dir' in plain) && !('cwd' in plain), 'nothing of this computer');
+  const full = exportBot(bot, { withMemory: true });
+  const p = parseBotFile(Buffer.from(full));
+  assert.equal(p.bot.memoryText, '- 2026-11-30 : formal');
+  assert.deepEqual(p.bot.notes, [{ name: 'api', text: 'Base URL is /v2.' }]);
+  assert.deepEqual(p.asked, { maxMode: 'edit', refused: [] });
+  assert.deepEqual(p.bot.avatar, { variant: 3, shape: 'dome', emblem: 'translation' });
+  // Written into a new bot folder: picture and notes (MEMORY.md goes through saveBot).
+  const target = path.join(root, 'copy');
+  fs.mkdirSync(target);
+  writeImported(target, p.bot);
+  assert.ok(fs.existsSync(path.join(target, 'avatar.svg')));
+  assert.equal(fs.readFileSync(path.join(target, 'memory', 'api.md'), 'utf8'), 'Base URL is /v2.\n');
+  assert.equal(fs.readFileSync(path.join(target, 'MEMORY.md'), 'utf8'), '- 2026-11-30 : formal\n');
+  if (POSIX) assert.equal(fs.statSync(path.join(target, 'memory', 'api.md')).mode & 0o777, 0o600);
+});
+
+test('import (.askabot): a file is checked as a bot, nothing it asks for is granted', () => {
+  const { parseBotFile } = require('../src/main/bots');
+  const parse = (o) => parseBotFile(Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)));
+  const base = { askabot: 1, label: 'X', soul: 'Do x.' };
+  assert.match(parse('not json').error, /not an Aska bot/);
+  assert.match(parse({ ...base, askabot: 2 }).error, /not an Aska bot/);
+  assert.match(parse({ askabot: 1, label: 'X' }).error, /not an Aska bot/);
+  assert.match(parse({ ...base, soul: 'x'.repeat(8001) }).error, /8000/);
+  assert.match(parseBotFile(Buffer.alloc(3 * 1024 * 1024)).error, /too big/);
+  const evil = parse({
+    ...base, label: 'A very long name that goes on and on', agent: '../../bin/sh', maxMode: 'auto', allow: ['git commit', 'rm -rf /', 'bash -c x'],
+    remote: 'auto', cwd: '/', memory: 'yes', model: '--dangerous',
+    image: { type: 'svg', data: '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script><circle r="1"/></svg>' },
+    notes: [{ name: '../etc/passwd', text: 'x' }, { name: 'ok', text: 'fine' }], memoryText: 'a\0b',
+  });
+  const b = evil.bot;
+  assert.equal(b.label.length, 24);
+  assert.equal(b.agent, null, 'an invalid agent: the default one');
+  assert.equal(b.model, null);
+  assert.deepEqual(b.allow, ['git commit']);
+  assert.deepEqual(evil.asked, { maxMode: 'auto', refused: ['rm -rf /', 'bash -c x'] }, 'reported, never granted');
+  assert.equal(b.memoryOn, false);
+  assert.equal(b.memoryText, null);
+  assert.deepEqual(b.notes, [{ name: 'ok', text: 'fine' }]);
+  assert.doesNotMatch(b.image.data, /script|onload/i, 'the picture is cleaned');
+  assert.ok(!('remote' in b) && !('cwd' in b));
+  // A PNG must be one.
+  assert.equal(parse({ ...base, image: { type: 'png', data: Buffer.from('<svg/>').toString('base64') } }).bot.image, null);
+});
+
 test('bots: a memory/ note writable by others is refused (POSIX)', { skip: !POSIX && 'no POSIX permissions on Windows' }, () => {
   const root = tmp();
   const dir = makeBot(root, 'ops');

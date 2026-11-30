@@ -12,7 +12,7 @@ const { discoverModels } = require('./models');
 const src = require('./sources');
 const { shouldNotify, notificationContent, createNotifier } = require('./notify');
 const { Tabs } = require('./tabs');
-const { MAKER_ID, botSheets, isRemote, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, topicsIn, topicDocs, exportMemory, loadBots, saveBot, createBot, deleteBot, draftPrompt, parseDraft, DESCRIPTION_MAX, seedBots, systemText, fingerprint, invocationFor, importAvatar, clearAvatar } = require('./bots');
+const { exportBot, parseBotFile, writeImported, BOT_FILE_MAX, MAKER_ID, botSheets, isRemote, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, topicsIn, topicDocs, exportMemory, loadBots, saveBot, createBot, deleteBot, draftPrompt, parseDraft, DESCRIPTION_MAX, seedBots, systemText, fingerprint, invocationFor, importAvatar, clearAvatar } = require('./bots');
 const sec = require('./security');
 const { runAgent } = require('./runner');
 const { resolveLaunch, buildCommand, extendedPath, commandLineExcess } = require('./launch');
@@ -1307,7 +1307,10 @@ function registerIpc() {
   // checked by saveBot; if one is refused, the new folder is removed.
   handle('aska:bot-create', async (req) => {
     const { label, ...fields } = typeof req === 'string' ? { label: req } : req && typeof req === 'object' ? req : {};
-    const agent = draftAgent();
+    // From a .askabot file read just before (see aska:bot-import): its agent when installed.
+    const imported = pendingImport && fields.importToken === pendingImport.token ? pendingImport.bot : null;
+    const own = imported && imported.agent && Object.hasOwn(agents, imported.agent) && agents[imported.agent].binPath ? agents[imported.agent] : null;
+    const agent = own || draftAgent();
     if (!agent) return { errors: { _: t('errors.unknownAgent') } };
     const taken = [...Object.values(bots), ...Object.values(offBots)].map((b) => b.label);
     const r = createBot(P.bots, { label, agent: agent.id, taken });
@@ -1315,6 +1318,12 @@ function registerIpc() {
     const values = {};
     for (const k of ['description', 'soul', 'maxMode', 'allow', 'memoryOn', 'starters', 'autoCopy']) if (fields[k] !== undefined) values[k] = fields[k];
     if (fields.emblem !== undefined) values.avatar = { emblem: fields.emblem };
+    if (imported) {
+      values.avatar = { ...imported.avatar, ...(fields.emblem !== undefined ? { emblem: fields.emblem } : {}) };
+      if (imported.color) values.color = imported.color;
+      if (imported.model && own) values.model = imported.model; // a model belongs to its agent
+      if (imported.memoryText) values.memory = imported.memoryText;
+    }
     if (Object.keys(values).length) {
       const s = saveBot(path.join(P.bots, r.id), values, { agents, allowAutoMode: cfg.allowAutoMode });
       if (s.errors) {
@@ -1322,8 +1331,75 @@ function registerIpc() {
         return s;
       }
     }
+    if (imported) {
+      try {
+        writeImported(path.join(P.bots, r.id), { ...imported, memoryText: null }); // MEMORY.md: saved above
+      } catch (e) {
+        await deleteBot(P.bots, r.id);
+        return { errors: { _: e.message } };
+      }
+      pendingImport = null;
+    }
     reloadBots();
     return { id: r.id, bots: botsList(), state: publicState() };
+  });
+  // Export: the bot as one .askabot file, its memory only when asked.
+  handle('aska:bot-export', async (req) => {
+    const bot = req && typeof req.id === 'string' && Object.hasOwn(bots, req.id) ? bots[req.id] : null;
+    if (!bot) return { error: t('errors.unknownBot') };
+    const r = await dialog.showSaveDialog(win, {
+      title: t('settings.bots.exportTitle'),
+      defaultPath: path.join(app.getPath('documents'), `${bot.id}.askabot`),
+      filters: [{ name: 'Aska bot', extensions: ['askabot'] }],
+    });
+    if (r.canceled || !r.filePath) return { canceled: true };
+    try {
+      sec.writePrivate(r.filePath, exportBot(bot, { withMemory: req.withMemory === true }));
+    } catch (e) {
+      return { error: e.message };
+    }
+    return { file: tilde(r.filePath) };
+  });
+  // Import: a .askabot file chosen by the user, read and checked; nothing is
+  // written here. The settings show it as a new bot to review, read-only;
+  // "Create" saves it (with the token of this reading).
+  let pendingImport = null; // { token, bot }
+  handle('aska:bot-import', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: t('settings.bots.importTitle'),
+      properties: ['openFile'],
+      filters: [{ name: 'Aska bot', extensions: ['askabot', 'json'] }],
+    });
+    if (r.canceled || !r.filePaths[0]) return { canceled: true };
+    // Checked and read through the same descriptor: the file cannot change in between.
+    let buf;
+    let fd;
+    try {
+      fd = fs.openSync(r.filePaths[0], 'r');
+      const st = fs.fstatSync(fd);
+      if (!st.isFile()) return { error: t('bots.import.invalid') };
+      if (st.size > BOT_FILE_MAX) return { error: t('bots.import.tooBig', { max: BOT_FILE_MAX / 1024 / 1024 }) };
+      buf = Buffer.alloc(st.size);
+      const n = fs.readSync(fd, buf, 0, st.size, 0);
+      buf = buf.subarray(0, n);
+    } catch (e) {
+      return { error: e.message };
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
+    }
+    const p = parseBotFile(buf);
+    if (p.error) return { error: p.error };
+    const b = p.bot;
+    pendingImport = { token: require('crypto').randomBytes(8).toString('hex'), bot: b };
+    const agent = b.agent && Object.hasOwn(agents, b.agent) && agents[b.agent].binPath ? agents[b.agent] : draftAgent();
+    return {
+      token: pendingImport.token,
+      draft: { label: b.label, description: b.description, soul: b.soul, emblem: b.avatar.emblem || 'auto', maxMode: 'read', allow: b.allow, starters: b.starters, autoCopy: b.autoCopy, memoryOn: b.memoryOn },
+      asked: p.asked,
+      agent: agent ? agent.label : '',
+      memory: { chars: b.memoryText ? b.memoryText.length : 0, notes: b.notes.length },
+      image: b.image ? (b.image.type === 'png' ? 'data:image/png;base64,' + b.image.data.toString('base64') : 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(b.image.data)) : null,
+    };
   });
   // A bot drafted from a description: the default agent, read-only, in Aska's
   // own empty folder, is asked for a proposal. Nothing is written: the settings

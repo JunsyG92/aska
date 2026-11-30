@@ -153,7 +153,7 @@
     // With a proposal (reviewed by the user): its fields are saved too.
     const p = creating.proposal;
     const req = p
-      ? { label: creating.label, description: p.description, soul: p.soul, emblem: p.emblem, maxMode: p.maxMode, allow: p.allow.split(',').map((c) => c.trim()).filter(Boolean), memoryOn: p.memoryOn === true, starters: (p.starters || '').split('\n').map((x) => x.trim()).filter(Boolean), autoCopy: p.autoCopy === true }
+      ? { label: creating.label, description: p.description, soul: p.soul, emblem: p.emblem, maxMode: p.maxMode, allow: p.allow.split(',').map((c) => c.trim()).filter(Boolean), memoryOn: p.memoryOn === true, starters: (p.starters || '').split('\n').map((x) => x.trim()).filter(Boolean), autoCopy: p.autoCopy === true, importToken: creating.importToken }
       : creating.label;
     const r = await opts.api.createBot(req);
     if (r.errors) {
@@ -217,6 +217,38 @@
     opts.onSaved(r.state);
     render();
     setMessage(t(done), 'ok');
+  }
+
+  // A .askabot file: read and checked by the main process, shown here as a new
+  // bot to review (read-only); "Create" saves it with its picture and memory.
+  async function importNow() {
+    const r = await opts.api.importBot();
+    if (!r || r.canceled) return;
+    if (r.error) return setMessage(r.error, 'err');
+    const p = r.draft;
+    creating = {
+      label: p.label,
+      describe: '',
+      busy: false,
+      error: null,
+      importToken: r.token,
+      importInfo: { image: r.image },
+      proposal: { ...p, allow: p.allow.join(', '), starters: (p.starters || []).join('\n') },
+    };
+    removeArmed = null;
+    render();
+    const notes = [t('settings.bots.imported', { agent: r.agent })];
+    if (r.asked.maxMode !== 'read') notes.push(t('settings.bots.importedMode', { mode: opts.modeLabel(r.asked.maxMode) }));
+    if (r.asked.refused.length) notes.push(t('settings.bots.importedRefused', { commands: r.asked.refused.join(', ') }));
+    if (r.memory.chars || r.memory.notes) notes.push(t('settings.bots.importedMemory', { chars: r.memory.chars.toLocaleString(), count: r.memory.notes }));
+    setMessage(notes.join(' '), r.asked.maxMode !== 'read' || r.asked.refused.length ? 'warn' : '');
+  }
+
+  // Export: one .askabot file, with or without the memory.
+  async function exportNow(b, withMemory) {
+    const r = await opts.api.exportBot(b.id, withMemory);
+    if (!r || r.canceled) return;
+    setMessage(r.error || t('settings.bots.exported', { file: r.file }), r.error ? 'err' : 'ok');
   }
 
   function stopCreating() {
@@ -319,6 +351,11 @@
       if (input) input.focus();
     });
     nav.append(add);
+    const imp = el('button', 'set-bot new', t('settings.bots.import'));
+    imp.type = 'button';
+    imp.dataset.action = 'bot-import';
+    imp.addEventListener('click', importNow);
+    nav.append(imp);
 
     const button = (text, onClick, cls = 'set-btn small') => {
       const btn = el('button', cls, text);
@@ -366,7 +403,7 @@
         // The proposal, to review: everything stays editable.
         const preview = el('img', 'set-bot-preview');
         preview.alt = '';
-        preview.src = window.AskaAvatar.avatarDataUrl(creating.label || p.label, { emblem: p.emblem });
+        preview.src = (creating.importInfo && creating.importInfo.image) || window.AskaAvatar.avatarDataUrl(creating.label || p.label, { emblem: p.emblem });
         const maxSelect = select(['read', 'edit'].map((m) => ({ value: m, label: opts.modeLabel(m) })), p.maxMode, (v) => {
           p.maxMode = v;
           render();
@@ -625,6 +662,16 @@
       el('span', 'set-unit', t('settings.bots.files', { agent: b.agentLabel, cwd: b.cwd || t('settings.bots.tabFolder') })),
       button(t('settings.bots.openFolder'), () => opts.api.openBotFolder(b.id))
     );
+    const exportBox = el('div', 'set-inline wrap');
+    const expBot = button(t('settings.bots.export'), () => exportNow(b, false));
+    expBot.dataset.action = 'bot-export';
+    exportBox.append(expBot);
+    // With its memory: only when it has one (it may hold personal things).
+    if ((b.memory || '').trim() || (b.topics || []).length) {
+      const expMem = button(t('settings.bots.exportWithMemory'), () => exportNow(b, true));
+      expMem.dataset.action = 'bot-export-memory';
+      exportBox.append(expMem);
+    }
 
     return [
       nav,
@@ -646,6 +693,7 @@
         field(t('settings.bots.memoryOn'), toggle(d.memoryOn, (v) => { d.memoryOn = v; render(); }), { hint: t(d.memoryOn ? 'settings.bots.memoryOnHint' : 'settings.bots.memoryOffHint'), error: errs.memoryOn }),
         ...(d.memoryOn ? [wide(field(t('settings.bots.memory'), memoryBox, { hint: t('settings.bots.memoryHint'), error: errs.memory }))] : []),
         field(t('settings.bots.filesHint'), filesBox),
+        field(t('settings.bots.exportLabel'), exportBox, { hint: t('settings.bots.exportHint') }),
         field('', removeButton)
       ),
     ];
