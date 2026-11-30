@@ -59,6 +59,8 @@ contextBridge.exposeInMainWorld('aska', {
   compactMemory: (botId) => ipcRenderer.invoke('aska:bot-compact', botId),
   replaceMemory: (botId, memory) => ipcRenderer.invoke('aska:bot-memory-replace', { botId, memory }),
   undoMemory: (botId) => ipcRenderer.invoke('aska:bot-memory-undo', botId),
+  openMemoryFolder: (botId) => ipcRenderer.invoke('aska:bot-memory-folder', botId),
+  exportMemory: (botId) => ipcRenderer.invoke('aska:bot-memory-export', botId),
   pickBotAvatar: (botId) => ipcRenderer.invoke('aska:bot-avatar-pick', botId),
   clearBotAvatar: (botId) => ipcRenderer.invoke('aska:bot-avatar-clear', botId),
   listTasks: () => ipcRenderer.invoke('aska:tasks-list'),

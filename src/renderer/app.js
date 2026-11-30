@@ -463,7 +463,9 @@
     const secs = turn.durationMs ? t('duration', { secs: (turn.durationMs / 1000).toLocaleString(locale, { maximumFractionDigits: 1 }) }) : null;
     // A bot's turn: "Translator · Claude · haiku…".
     const docs = turn.sources ? t('sources.used', { count: turn.sources }) : null;
-    const parts = [turn.botLabel ? turn.label : null, turn.model, modes[turn.mode] ? modes[turn.mode].label : null, docs, secs].filter(Boolean);
+    // Detailed notes of the bot sent with it (memory/<topic>.md).
+    const notes = Array.isArray(turn.topics) && turn.topics.length ? t('sources.topics', { topics: turn.topics.join(', ') }) : null;
+    const parts = [turn.botLabel ? turn.label : null, turn.model, modes[turn.mode] ? modes[turn.mode].label : null, docs, notes, secs].filter(Boolean);
     metaEl.dataset.cancelled = t('cancelled');
     const mark = turn.botLabel ? botAvatarEl(turn.botLabel, turn.bot) : el('i');
     metaEl.replaceChildren(mark, el('b', null, turn.botLabel || turn.label), parts.length ? ' · ' + parts.join(' · ') : '');

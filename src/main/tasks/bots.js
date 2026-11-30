@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { writePrivate, readOwnedJson, readOwnedText } = require('../security');
 const { MODE_ORDER } = require('../agents');
-const { cleanAllow, loadBotFrom, createBot, saveBot, SOUL_MAX } = require('../bots');
+const { cleanAllow, loadBotFrom, createBot, saveBot, loadTopics, SOUL_MAX } = require('../bots');
 const { EMBLEMS } = require('../../renderer/avatar');
 const { t } = require('../../i18n');
 
@@ -55,6 +55,7 @@ function checkTempBot(spec, n, { bots, agents, allowAutoMode = false, defaultAge
       copyOf: source ? source.id : undefined,
       // A copy knows what the original was told to remember (read-only: a subtask never writes it).
       memory: source && source.memoryAll ? source.memoryAll : undefined,
+      topics: source && source.topics && source.topics.length ? source.topics : undefined,
       sourceDir: source ? source.dir : undefined,
     },
   };
@@ -71,6 +72,7 @@ function writeTempBot(dir, temp) {
   writePrivate(path.join(dir, 'bot.json'), JSON.stringify(json, null, 2) + '\n');
   writePrivate(path.join(dir, 'SOUL.md'), withSafety(temp.soul) + '\n');
   if (temp.memory) writePrivate(path.join(dir, 'MEMORY.md'), temp.memory + '\n');
+  for (const tp of temp.topics || []) writePrivate(path.join(dir, 'memory', `${tp.name}.md`), tp.text + '\n');
   if (temp.sourceDir) {
     for (const f of ['avatar.png', 'avatar.svg']) {
       const from = path.join(temp.sourceDir, f);
@@ -113,6 +115,8 @@ function keepTempBot(dir, { botsDir, taken, agents, allowAutoMode }) {
     const from = path.join(dir, f);
     if (fs.existsSync(from)) fs.copyFileSync(from, path.join(target, f));
   }
+  // Its detailed notes too (memory/), checked as when they are loaded.
+  for (const tp of loadTopics(dir)) writePrivate(path.join(target, 'memory', `${tp.name}.md`), tp.text + '\n');
   return { id: made.id };
 }
 
