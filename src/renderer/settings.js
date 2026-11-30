@@ -574,6 +574,25 @@
       }
     }
     memoryBox.append(memRow);
+
+    // memory/: detailed notes, one file per topic, sent only when a message names the topic.
+    const topics = Array.isArray(b.topics) ? b.topics : [];
+    const topicBox = el('div', 'set-stack');
+    topicBox.append(el('div', 'set-unit', topics.length
+      ? t('settings.bots.topicsList', { topics: topics.map((tp) => `${tp.name} (${tp.length.toLocaleString()})`).join(', ') })
+      : t('settings.bots.topicsNone')));
+    const topicRow = el('div', 'set-inline wrap');
+    const folder = button(t('settings.bots.topicsFolder'), () => opts.api.openMemoryFolder(b.id));
+    folder.dataset.action = 'memory-folder';
+    const exp = button(t('settings.bots.memoryExport'), async () => {
+      const r = await opts.api.exportMemory(b.id);
+      if (r && r.error) setMessage(r.error, 'err');
+      else if (r && r.file) setMessage(t('settings.bots.memoryExported', { file: r.file }), 'ok');
+    });
+    exp.dataset.action = 'memory-export';
+    topicRow.append(folder, exp);
+    topicBox.append(topicRow);
+    memoryBox.append(topicBox);
     if (c && c.error) memoryBox.append(el('div', 'set-error', c.error));
     if (c && c.proposal) {
       const prop = el('textarea', 'set-textarea');

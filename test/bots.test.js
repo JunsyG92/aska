@@ -151,6 +151,57 @@ test('bots: MEMORY.md keeps the most recent entries, with a warning', () => {
   assert.deepEqual(recentEntries('aaaa\nbb\ncc', 6), { text: 'bb\ncc', cut: true });
 });
 
+test('bots: memory/ notes, loaded by topic, named in a request, exported', () => {
+  const { topicsIn, topicDocs, exportMemory, systemText: sys } = require('../src/main/bots');
+  const root = tmp();
+  const dir = makeBot(root, 'ops', undefined, 'soul', '- 2026-11-30 : short answers');
+  const note = (name, text) => {
+    fs.mkdirSync(path.join(dir, 'memory'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'memory', name), text, { mode: 0o600 });
+  };
+  note('deploy-qa.md', '# Déploiement QA\n\nRun the deploy-qa workflow.');
+  note('api.md', 'Base URL is /v2.');
+  note('Bad Name.md', 'x');
+  note('empty.md', '  \n');
+  note('long.md', 'y'.repeat(20001));
+  note('notes.txt', 'not markdown');
+  makeBot(root, 'plain');
+  const r = load(root);
+  const b = r.bots.ops;
+  assert.deepEqual(b.topics.map((x) => [x.name, x.title]), [['api', 'api'], ['deploy-qa', 'Déploiement QA'], ['long', 'long']]);
+  assert.equal(b.topics[2].text.length, 20000);
+  warned(r, /"ops": memory\/Bad Name.md is ignored/);
+  warned(r, /"ops": memory\/long.md is longer than 20000 characters/);
+  assert.deepEqual(r.bots.plain.topics, []);
+  // Listed in the personality text, sent only when named (whole words, any case or separator).
+  assert.match(sys(b), /detailed notes[^]*- api: api\n- deploy-qa: Déploiement QA/);
+  assert.doesNotMatch(sys(r.bots.plain), /detailed notes/);
+  const named = (...texts) => topicsIn(b, texts).map((x) => x.name);
+  assert.deepEqual(named('How do I run the Deploy_QA?'), ['deploy-qa']);
+  assert.deepEqual(named('deploy qa then the API'), ['api', 'deploy-qa']);
+  assert.deepEqual(named('rapid deployment', 'apis'), []);
+  assert.deepEqual(named('earlier: api', 'now this'), ['api'], 'named in an earlier request: still sent');
+  assert.deepEqual(topicsIn(null, ['api']), []);
+  assert.deepEqual(topicDocs([b.topics[0]]), [{ source: { kind: 'memory', path: 'memory/api.md' }, title: 'api', text: 'Base URL is /v2.' }]);
+  // Sent as a document, before the request.
+  const block = require('../src/main/sources').buildSourcesBlock(topicDocs(topicsIn(b, ['api'])));
+  assert.match(block, /<document index="1" source="memory\/api.md" title="api">\nBase URL is \/v2.\n<\/document>/);
+  const md = exportMemory(b);
+  assert.match(md, /^# Memory of ops\n\n## MEMORY.md\n\n- 2026-11-30 : short answers\n\n## memory\/api.md\n\nBase URL is \/v2.\n/);
+  assert.match(exportMemory(r.bots.plain), /## MEMORY.md\n\n\(empty\)\n$/);
+});
+
+test('bots: a memory/ note writable by others is refused (POSIX)', { skip: !POSIX && 'no POSIX permissions on Windows' }, () => {
+  const root = tmp();
+  const dir = makeBot(root, 'ops');
+  fs.mkdirSync(path.join(dir, 'memory'));
+  fs.writeFileSync(path.join(dir, 'memory', 'api.md'), 'x', { mode: 0o600 });
+  fs.chmodSync(path.join(dir, 'memory', 'api.md'), 0o666);
+  const r = load(root);
+  assert.deepEqual(r.bots.ops.topics, []);
+  warned(r, /api.md/);
+});
+
 test('bots: files writable by others are refused (POSIX)', { skip: !POSIX && 'no POSIX permissions on Windows' }, () => {
   const root = tmp();
   fs.chmodSync(path.join(makeBot(root, 'soulw'), 'SOUL.md'), 0o620);

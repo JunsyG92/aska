@@ -12,7 +12,7 @@ const { discoverModels } = require('./models');
 const src = require('./sources');
 const { shouldNotify, notificationContent, createNotifier } = require('./notify');
 const { Tabs } = require('./tabs');
-const { isRemote, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, loadBots, saveBot, createBot, deleteBot, draftPrompt, parseDraft, DESCRIPTION_MAX, seedBots, systemText, fingerprint, invocationFor, importAvatar, clearAvatar } = require('./bots');
+const { isRemote, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, topicsIn, topicDocs, exportMemory, loadBots, saveBot, createBot, deleteBot, draftPrompt, parseDraft, DESCRIPTION_MAX, seedBots, systemText, fingerprint, invocationFor, importAvatar, clearAvatar } = require('./bots');
 const sec = require('./security');
 const { runAgent } = require('./runner');
 const { resolveLaunch, buildCommand, extendedPath, commandLineExcess } = require('./launch');
@@ -297,6 +297,7 @@ function publicTurn(t) {
     notice: t.notice || null,
     durationMs: t.durationMs || 0,
     sources: Number.isInteger(t.sources) ? t.sources : 0,
+    topics: Array.isArray(t.topics) ? t.topics.filter((x) => typeof x === 'string') : [],
   };
 }
 
@@ -820,13 +821,18 @@ function startRun(req, loaded = []) {
   const sess = Object.hasOwn(conv.sessions, sessionKey) ? conv.sessions[sessionKey] : null;
   // Documents of the conversation: sent with the request, except when the resumed
   // session already has them as they are now.
+  // The bot's detailed notes (memory/<topic>.md) whose topic the user named, in
+  // this request or an earlier one to this bot: sent as documents.
+  const topics = bot ? topicsIn(bot, [...conv.turns.filter((x) => x.bot === bot.id).map((x) => x.prompt), prompt]) : [];
+  if (topics.length) loaded = [...loaded, ...topicDocs(topics)];
   const docs = src.buildSourcesBlock(loaded, src.budgetFor(agent));
   const docsHash = src.blockHash(docs);
   // A session that was given documents since removed is not resumed: it would still use them.
   const canResume = agent.resumeFlag && sess && sess.cwd === dir.path && sess.upTo === conv.turns.length && !(sess.sources && !docs);
   const resume = canResume ? sess.id : null;
   const sendDocs = docs && !(resume && sess.sources === docsHash);
-  const used = docs ? loaded.filter((l) => !l.error) : [];
+  // The documents of the conversation; the bot's notes are counted apart (turn.topics).
+  const used = docs ? loaded.filter((l) => !l.error && l.source.kind !== 'memory') : [];
   // Model: the request's ("/" command, null: the CLI's default), else the bot's
   // (on its own agent), else the one picked for the agent, else its default one.
   let model = modelOf(agent, bot);
@@ -849,6 +855,7 @@ function startRun(req, loaded = []) {
   const turn = { agent: agent.id, label: agent.label, model, mode, prompt, answer: '', status: 'running', ts: new Date().toISOString() };
   if (bot) Object.assign(turn, { bot: bot.id, botLabel: bot.label });
   if (used.length) turn.sources = used.length;
+  if (topics.length) turn.topics = topics.map((x) => x.name);
   const who = bot ? bot.label : agent.label;
   thread.turns.push(turn);
   thread.cwd = dir.path;
@@ -927,6 +934,7 @@ function startRun(req, loaded = []) {
       prompt: cfg.savePrompts ? prompt : undefined,
       // What was sent along with the request (documents of the conversation).
       sources: used.length ? (cfg.savePrompts ? used.map((l) => (l.source.kind === 'url' ? l.source.url : l.source.path)) : used.length) : undefined,
+      topics: topics.length ? topics.map((x) => x.name) : undefined,
       result: res.reason,
       code: res.code ?? null,
       durationMs: res.durationMs,
@@ -1405,6 +1413,36 @@ function registerIpc() {
     const bot = typeof id === 'string' && Object.hasOwn(bots, id) ? bots[id] : typeof id === 'string' && Object.hasOwn(offBots, id) ? offBots[id] : null;
     if (bot) shell.openPath(bot.dir);
   });
+  // memory/: the folder of the detailed notes, created when first opened.
+  handle('aska:bot-memory-folder', (id) => {
+    const bot = typeof id === 'string' && Object.hasOwn(bots, id) ? bots[id] : null;
+    if (!bot) return { error: t('errors.unknownBot') };
+    const folder = path.join(bot.dir, 'memory');
+    try {
+      sec.ensurePrivateDir(folder);
+    } catch (e) {
+      return { error: e.message };
+    }
+    shell.openPath(folder);
+    return {};
+  });
+  // The whole memory (MEMORY.md and memory/), as one Markdown file the user picks.
+  handle('aska:bot-memory-export', async (id) => {
+    const bot = typeof id === 'string' && Object.hasOwn(bots, id) ? bots[id] : null;
+    if (!bot) return { error: t('errors.unknownBot') };
+    const r = await dialog.showSaveDialog(win, {
+      title: t('settings.bots.memoryExportTitle'),
+      defaultPath: path.join(app.getPath('documents'), `${bot.id}-memory.md`),
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (r.canceled || !r.filePath) return { canceled: true };
+    try {
+      sec.writePrivate(r.filePath, exportMemory(bot));
+    } catch (e) {
+      return { error: e.message };
+    }
+    return { file: tilde(r.filePath) };
+  });
   handle('aska:bot-avatar-clear', (id) => {
     const bot = typeof id === 'string' && Object.hasOwn(bots, id) ? bots[id] : null;
     if (!bot) return { ...publicState(), error: t('errors.unknownBot') };
@@ -1443,6 +1481,7 @@ function botsList() {
       soul: b.soul,
       memory: b.memoryAll || '',
       memoryPrev: fs.existsSync(path.join(b.dir, 'MEMORY.md.prev')), // one undo of "Compact"
+      topics: (b.topics || []).map((tp) => ({ name: tp.name, title: tp.title, length: tp.text.length })),
       cwd: b.cwd ? tilde(b.cwd) : null,
       enabled: true,
     };
@@ -1512,7 +1551,10 @@ function launchSubtask(task, s) {
   const model = modelOf(agent, bot);
   // Its instruction, then how to report (read when it ends, see tasks/report.js).
   const prompt = [s.prompt, require('./tasks/report').reportInstruction(getLanguage())].join('\n\n');
-  const inv = invocationFor({ agent, mode: s.mode, prompt, turns: [], bot, model, excess, canPass, allow: s.allow });
+  // The bot's detailed notes whose topic the subtask's instruction names.
+  const notes = src.buildSourcesBlock(topicDocs(topicsIn(bot, [s.prompt])), src.budgetFor(agent));
+  const withDocs = notes ? (body) => src.withSources(notes, body) : null;
+  const inv = invocationFor({ agent, mode: s.mode, prompt, turns: [], bot, model, excess, canPass, allow: s.allow, withDocs });
   let answer = '';
   const startedAt = new Date().toISOString();
   // The journal of the subtask, shown live in the Tasks view (saved when it ends).

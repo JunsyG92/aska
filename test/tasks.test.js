@@ -258,7 +258,7 @@ test('temporary bots: written with the safety rules, loaded, kept into ~/.aska/b
   const agents = installedAgents();
   const src = tmp();
   fs.writeFileSync(path.join(src, 'avatar.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>');
-  const bots = { up: { id: 'up', label: 'Updater', agent: 'claude', maxMode: 'read', allow: [], soul: 'You update.', avatar: {}, dir: src } };
+  const bots = { up: { id: 'up', label: 'Updater', agent: 'claude', maxMode: 'read', allow: [], soul: 'You update.', avatar: {}, dir: src, topics: [{ name: 'api', title: 'api', text: 'Base URL is /v2.' }] } };
   const deps = { bots, agents, defaultAgent: 'claude' };
   const dir = path.join(tmp(), 'tasks', 'abc', 'bots', '1');
   writeTempBot(dir, checkTempBot({ copyOf: 'up', maxMode: 'edit', allow: ['git commit'] }, 1, deps).temp);
@@ -283,6 +283,9 @@ test('temporary bots: written with the safety rules, loaded, kept into ~/.aska/b
   assert.deepEqual(loaded.allow, ['git commit']);
   assert.match(loaded.soul, /## Safety/);
   assert.ok(fs.existsSync(path.join(botsDir, 'updater', 'avatar.svg')));
+  // The detailed notes (memory/) go with the copy, and with the kept bot.
+  assert.deepEqual(bot.topics.map((x) => [x.name, x.text]), [['api', 'Base URL is /v2.']]);
+  assert.deepEqual(loaded.topics.map((x) => [x.name, x.text]), [['api', 'Base URL is /v2.']]);
   assert.match(keepTempBot(dir, { botsDir, taken: ['Updater'], agents }).errors.label, /already called "Updater"/);
 });
 

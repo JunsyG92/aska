@@ -22,6 +22,10 @@ const MEMORY_MAX = 6000; // characters injected from MEMORY.md
 const MEMORY_FILE_MAX = 50000; // characters of MEMORY.md as a whole (edited in the settings)
 const ENTRY_MAX = 500; // characters of one /remember entry
 const FILE_MAX = 256 * 1024; // bytes read at most from SOUL.md or MEMORY.md
+// memory/<topic>.md: detailed notes, sent only with a request that names their topic.
+const TOPIC_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const TOPICS_MAX = 20;
+const TOPIC_MAX = 20000; // characters of one topic note
 const MAX_BOTS = 50;
 // Fields of later versions (shortcut, starters, output, fallbackAgent) and
 // unknown keys are accepted and ignored: a bot.json written for a newer Aska still loads.
@@ -239,7 +243,80 @@ function loadBot(dir, id, { agents, allowAutoMode, home }, warn) {
       if (r.cut) warn('memoryCut', { max: MEMORY_MAX });
     }
   }
+  bot.topics = loadTopics(dir, warn);
   return { bot };
+}
+
+/**
+ * The bot's detailed notes, memory/<topic>.md: [{ name, title, text }], by name.
+ * Each file is checked as MEMORY.md; one that cannot be trusted is left out
+ * with a warning. title: the first "# " heading, else the name.
+ */
+function loadTopics(dir, warn = () => {}) {
+  let files;
+  try {
+    files = fs.readdirSync(path.join(dir, 'memory')).filter((f) => f.endsWith('.md')).sort();
+  } catch {
+    return [];
+  }
+  const topics = [];
+  for (const f of files) {
+    const name = f.slice(0, -3);
+    if (!TOPIC_RE.test(name)) {
+      warn('topicName', { file: `memory/${f}` });
+      continue;
+    }
+    if (topics.length >= TOPICS_MAX) {
+      warn('topicsTooMany', { max: TOPICS_MAX });
+      break;
+    }
+    const r = readOwnedText(path.join(dir, 'memory', f), FILE_MAX);
+    if (r.error) warn('fileError', { error: r.error });
+    if (r.text === undefined) continue;
+    let text = r.text.trim();
+    if (!text) continue;
+    if (text.includes('\0')) {
+      warn('invalidText', { file: `memory/${f}` });
+      continue;
+    }
+    if (text.length > TOPIC_MAX) {
+      warn('topicCut', { file: `memory/${f}`, max: TOPIC_MAX });
+      text = text.slice(0, TOPIC_MAX);
+    }
+    const h = text.match(/^#\s+(.+)$/m);
+    topics.push({ name, title: h ? h[1].trim().slice(0, 80) : name, text });
+  }
+  return topics;
+}
+
+// Lower case, without accents: "Déploiement" and "deploiement" are the same word.
+const fold = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/**
+ * The topics of the bot that texts name: "deploy-qa" is named by "deploy-qa",
+ * "deploy qa" or "Deploy_QA", as whole words. texts: the request, and the
+ * user's earlier requests to this bot in the conversation (a topic named once
+ * stays attached).
+ */
+function topicsIn(bot, texts) {
+  if (!bot || !Array.isArray(bot.topics) || !bot.topics.length) return [];
+  const hay = fold(texts.filter((x) => typeof x === 'string').join('\n'));
+  return bot.topics.filter((tp) => {
+    const words = tp.name.split('-').filter(Boolean);
+    return new RegExp(`(^|[^a-z0-9])${words.join('[\\s_-]+')}($|[^a-z0-9])`).test(hay);
+  });
+}
+
+/** Topics as documents (see sources.js buildSourcesBlock): sent before the request. */
+function topicDocs(topics) {
+  return topics.map((tp) => ({ source: { kind: 'memory', path: `memory/${tp.name}.md` }, title: tp.title, text: tp.text }));
+}
+
+/** The whole memory of a bot as one Markdown text, to export: MEMORY.md, then each topic. */
+function exportMemory(bot) {
+  const parts = [`# ${t('bots.memory.exportTitle', { bot: bot.label })}`, '', '## MEMORY.md', '', bot.memoryAll || t('bots.memory.exportEmpty')];
+  for (const tp of bot.topics || []) parts.push('', `## memory/${tp.name}.md`, '', tp.text);
+  return parts.join('\n') + '\n';
 }
 
 /**
@@ -699,6 +776,13 @@ function seedBots(dir, { lang = 'en', agent = 'claude', source = EXAMPLES } = {}
 function systemText(bot) {
   const parts = [`You are "${bot.label}", an assistant set up by the user. Follow these instructions:`, '', bot.soul];
   if (bot.memory) parts.push('', 'What the user asked you to remember (oldest first):', '', bot.memory);
+  if (bot.topics && bot.topics.length) {
+    parts.push(
+      '',
+      'The user also keeps detailed notes for you on these topics. Aska attaches a note to a request when the user names its topic; if one would help and is not attached, ask the user to name it:',
+      ...bot.topics.map((tp) => `- ${tp.name}: ${tp.title}`)
+    );
+  }
   return parts.join('\n');
 }
 
@@ -866,4 +950,4 @@ function fingerprint(text) {
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 
-module.exports = { loadBotFrom, COLOR_RE, isRemote, draftPrompt, parseDraft, DESCRIPTION_MAX, cleanAllow, loadBots, saveBot, createBot, deleteBot, idFromLabel, seedBots, sanitizeSvg, importAvatar, clearAvatar, recentEntries, systemText, botBlock, fingerprint, invocationFor, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, SOUL_WARN, SOUL_MAX, MEMORY_MAX, MEMORY_FILE_MAX, ENTRY_MAX };
+module.exports = { loadBotFrom, COLOR_RE, isRemote, draftPrompt, parseDraft, DESCRIPTION_MAX, cleanAllow, loadBots, saveBot, createBot, deleteBot, idFromLabel, seedBots, sanitizeSvg, importAvatar, clearAvatar, recentEntries, systemText, botBlock, fingerprint, invocationFor, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, loadTopics, topicsIn, topicDocs, exportMemory, TOPICS_MAX, TOPIC_MAX, SOUL_WARN, SOUL_MAX, MEMORY_MAX, MEMORY_FILE_MAX, ENTRY_MAX };

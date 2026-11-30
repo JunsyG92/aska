@@ -246,6 +246,7 @@ Each bot is a folder in `~/.aska/bots/<id>/` (`%USERPROFILE%\.aska\bots\<id>\` o
   bot.json    settings
   SOUL.md     personality: instructions in plain text (required)
   MEMORY.md   things to remember, one per line, newest last (optional)
+  memory/     detailed notes, one Markdown file per topic: deploy-qa.md… (optional)
 ```
 
 ```json
@@ -277,6 +278,8 @@ Each bot is a folder in `~/.aska/bots/<id>/` (`%USERPROFILE%\.aska\bots\<id>\` o
 - `SOUL.md` is sent with every request: a warning over 4,000 characters, the bot is refused over 8,000. `MEMORY.md` is cut to its newest entries (6,000 characters), with a warning; it is never cut silently.
 - **Memory**: `/remember <text>` (or `/retiens`) adds `- 2026-11-27 : text` at the end of the bot's `MEMORY.md`. Aska writes it, never the agent (`~/.aska` is out of reach of every write mode). One line, 500 characters at most. The settings show and edit the whole memory; only its newest 6,000 characters are sent. The next request carries it, and the CLI session starts again with the history, since the bot's text changed.
 - **Compact**: in the settings, the bot's agent proposes a shorter memory (duplicates merged, the newest entry wins), read-only and with the memory given as data. The proposal is shown next to it; nothing is written before **Replace**, and the previous memory is kept (`MEMORY.md.prev`) for one **Back to the previous memory**.
+- **Detailed notes** (`memory/<topic>.md`): for what is too long to go with every request. Their topics (and the first `# ` heading) are listed to the bot; a note itself is sent, as a document before the request, only when a message to the bot names its topic as whole words (`deploy-qa`, `deploy qa`, `Deploy_QA`). A topic named once stays sent in that conversation. Aska reads the notes itself, so it works the same with every agent and in every mode; the agent is never given access to `~/.aska`. Names: 1 to 40 lowercase letters, digits or `-`; 20 notes at most, 20,000 characters each (longer: the beginning, with a warning). Checked as `MEMORY.md` (owned by you, writable by nobody else). **Open memory/** in the settings opens the folder; `aska --reload` reads new notes. The answer shows `notes: deploy-qa` when a note went with it. In a task, a subtask gets the notes its instruction names; a copy of a bot, and a kept one, keeps the notes.
+- **Export**: **Export the memory** in the settings saves `MEMORY.md` and every note as one Markdown file.
 - A Claude session is only resumed with the same bot and the same text: after editing `SOUL.md` or `MEMORY.md`, the conversation goes on with its history sent again.
 - Bots are read at startup and by `aska --reload`. Like the configuration, a file that belongs to another user or that others can write is refused; problems show in the window and in `aska --help`, which also lists the bots.
 - `~/.aska` is a protected folder: no agent can write there, so a bot cannot change its own `maxMode`.
