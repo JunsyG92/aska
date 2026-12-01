@@ -1512,3 +1512,10 @@ kbd {
 .hist-item.failed .hist-title::before { background: var(--err); }
 .hist-item.failed .hist-sub span:last-child { color: var(--err); }
 .facts { display: grid; gap: 4px; margin: 8px 0 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+
+/* Scheduled requests of a bot, in the settings. */
+.set-schedules { gap: 8px; justify-items: start; }
+.set-schedule { display: grid; gap: 6px; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.set-schedule .set-textarea { min-height: 44px; }
+.set-time { width: 110px; }
+.set-schedule .set-inline.wrap { justify-content: flex-start; }

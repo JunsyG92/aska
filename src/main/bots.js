@@ -421,6 +421,12 @@ function saveBot(dir, values, { agents = {}, allowAutoMode = false } = {}) {
       else errors.shortcut = t('settings.errors.globalShortcut');
     }
   }
+  if ('schedules' in v) {
+    const r = require('./schedules').saveSchedules(v.schedules, raw.schedules, { checkDir: (d) => checkWorkdir(d, 'read') });
+    if (r.error) errors.schedules = r.error;
+    else if (r.list.length) raw.schedules = r.list;
+    else delete raw.schedules;
+  }
   if ('starters' in v) {
     const st = cleanStarters(v.starters);
     if (!st) errors.starters = t('bots.edit.starters', { max: STARTERS_MAX });

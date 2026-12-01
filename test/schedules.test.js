@@ -259,3 +259,79 @@ test('tray: scheduled answers to see', () => {
   assert.equal(m.items[1].id, 'inbox');
   assert.ok(!trayModel({}).items.some((i) => i.id === 'inbox'));
 });
+
+// ---------- ticket 26: settings, "run now", /schedule, aska --help ----------
+
+const { saveSchedules, parseCommand } = require('../src/main/schedules');
+
+test('schedules: saved by the settings, the unusable ones of the file kept', () => {
+  const checkDir = (d) => ({ path: d });
+  const before = [{ id: 'old', when: 'daily 08:00', prompt: 'x' }, { id: 'bad', when: 'now', prompt: 'x' }];
+  const r = saveSchedules([
+    { id: 'old', when: 'daily 9:00', prompt: ' Bonjour ', enabled: false },
+    { when: 'every 2h', prompt: 'Prévois la pause', enabled: true },
+    { when: 'every 4h', prompt: 'Prévois la pause', enabled: true },
+    { when: 'every 4h', prompt: '???', enabled: true },
+  ], before, { checkDir });
+  assert.deepEqual(r.list, [
+    { id: 'old', when: 'daily 09:00', prompt: 'Bonjour', enabled: false },
+    { id: 'prevois-la-pause', when: 'every 2h', prompt: 'Prévois la pause' },
+    { id: 'prevois-la-pause-2', when: 'every 4h', prompt: 'Prévois la pause' },
+    { id: 'action', when: 'every 4h', prompt: '???' },
+    { id: 'bad', when: 'now', prompt: 'x' },
+  ]);
+  assert.match(saveSchedules([{ when: 'daily 09:00', prompt: '' }], [], { checkDir }).error, /1 to 4000 characters/);
+  assert.match(saveSchedules('x', [], { checkDir }).error, /must be a list/);
+  // Through saveBot: nothing written when one is refused; emptied, the field goes away.
+  const dir = path.join(tmp(), 'coach');
+  fs.mkdirSync(dir);
+  const file = path.join(dir, 'bot.json');
+  fs.writeFileSync(file, JSON.stringify({ agent: 'claude', label: 'Coach' }), { mode: 0o600 });
+  fs.writeFileSync(path.join(dir, 'SOUL.md'), 'x', { mode: 0o600 });
+  const { agents } = resolveAgents({});
+  assert.match(saveBot(dir, { schedules: [{ when: 'every 5m', prompt: 'x' }] }, { agents }).errors.schedules, /not understood/);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).schedules, undefined);
+  assert.deepEqual(saveBot(dir, { schedules: [{ when: 'every 1h', prompt: 'x', enabled: true }] }, { agents }), {});
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).schedules, [{ id: 'action', when: 'every 1h', prompt: 'x' }]);
+  assert.deepEqual(saveBot(dir, { schedules: [] }, { agents }), {});
+  assert.ok(!('schedules' in JSON.parse(fs.readFileSync(file, 'utf8'))));
+});
+
+test('schedules: the /schedule command', () => {
+  assert.deepEqual(parseCommand('@Coach weekdays 9:00 Rappelle-moi  ma pause'), { botId: 'coach', when: 'weekdays 09:00', prompt: 'Rappelle-moi ma pause' });
+  assert.deepEqual(parseCommand('every 2h bois'), { botId: null, when: 'every 2h', prompt: 'bois' });
+  for (const s of ['', '@coach', '@coach daily 09:00', 'demain 09:00 x', 'every 5m x', null]) assert.equal(parseCommand(s), null, String(s));
+});
+
+test('scheduler: "run now" does not change its times, and follows the limits', async () => {
+  let room = 4;
+  const x = item('nine', 'daily 09:00');
+  const { s, runs, clock } = simulated([x], { room: () => room });
+  s.tick();
+  const next = s.next('coach', x.schedule);
+  assert.deepEqual(s.runNow(x.bot, x.schedule), {});
+  assert.deepEqual(s.runNow(x.bot, x.schedule), { error: 'busy' });
+  assert.equal(s.next('coach', x.schedule), next);
+  room = 0;
+  assert.deepEqual(s.runNow(x.bot, { ...x.schedule, id: 'other' }), { error: 'full' });
+  room = 4;
+  runs[0].end();
+  await settle();
+  clock.now = at('2026-12-01T09:00:05');
+  assert.deepEqual(s.tick(), ['coach/nine'], 'still runs at its time');
+});
+
+test('aska --help: the scheduled requests turned on', () => {
+  const { execFileSync } = require('child_process');
+  const { paths } = require('../src/main/config');
+  const home = tmp();
+  const env = { ...process.env, NO_COLOR: '1', LC_ALL: 'en_US.UTF-8', ...(POSIX ? { HOME: home } : { USERPROFILE: home, APPDATA: path.join(home, 'R'), LOCALAPPDATA: path.join(home, 'L') }) };
+  for (const k of Object.keys(env)) if (/^XDG_/.test(k)) delete env[k];
+  const dir = path.join(paths(env, home).bots, 'coach');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(dir, 'SOUL.md'), 'x', { mode: 0o600 });
+  fs.writeFileSync(path.join(dir, 'bot.json'), JSON.stringify({ agent: 'claude', schedules: [{ id: 'a', when: 'weekdays 10:30', prompt: 'Break time' }, { id: 'b', when: 'every 2h', prompt: 'Never', enabled: false }] }), { mode: 0o600 });
+  const out = execFileSync(process.execPath, [path.join(__dirname, '..', 'src', 'cli.js'), '--help'], { env, encoding: 'utf8' });
+  assert.match(out, /Scheduled requests\n +@coach +weekdays 10:30 +Break time/);
+  assert.ok(!out.includes('Never'));
+});

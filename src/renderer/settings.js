@@ -31,6 +31,8 @@
   let botErrors = {}; // id -> { field: message }
   let botSel = null;
   const RANK = ['read', 'edit', 'auto'];
+  const DAYS = ['daily', 'weekdays', 'weekends', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'every'];
+  const EVERY = ['30m', '1h', '2h', '4h', '6h', '8h', '12h', '24h'];
   const SOUL_WARN = 4000;
   const SOUL_MAX = 8000;
   const MEMORY_SENT = 6000; // newest entries sent with each request
@@ -127,6 +129,7 @@
           remote: b.remote || 'ask',
           memoryOn: b.memoryOn !== false,
           starters: (b.starters || []).join('\n'),
+          schedules: (b.schedules || []).map(({ id, when, prompt, cwd, enabled }) => ({ id, when, prompt, cwd, enabled })),
           shortcut: b.shortcut || '',
           autoCopy: b.autoCopy === true,
           soul: b.soul,
@@ -693,6 +696,7 @@
         ...(d.maxMode === 'read' ? [] : [field(t('settings.bots.remote'), remoteSelect, { hint: t(d.remote === 'auto' ? 'settings.bots.remoteAutoHint' : 'settings.bots.remoteAskHint'), error: errs.remote })]),
         wide(field(t('settings.bots.soul'), soulBox, { hint: t('settings.bots.soulHint'), error: errs.soul })),
         wide(field(t('settings.bots.starters'), startersInput(d.starters, (v) => { d.starters = v; }, 'bot-starters'), { hint: t('settings.bots.startersHint'), error: errs.starters })),
+        wide(field(t('settings.bots.schedules'), schedulesBox(b, d), { hint: t('settings.bots.schedulesHint'), error: errs.schedules })),
         field(t('settings.bots.shortcut'), botShortcutBox(b, d), { hint: t('settings.bots.shortcutHint', { id: b.id }), error: errs.shortcut }),
         field(t('settings.bots.autoCopy'), toggle(d.autoCopy, (v) => { d.autoCopy = v; }), { hint: t('settings.bots.autoCopyHint'), error: errs.autoCopy }),
         field(t('settings.bots.memoryOn'), toggle(d.memoryOn, (v) => { d.memoryOn = v; render(); }), { hint: t(d.memoryOn ? 'settings.bots.memoryOnHint' : 'settings.bots.memoryOffHint'), error: errs.memoryOn }),
@@ -746,6 +750,106 @@
   }
 
   // Suggested first requests: one per line, three at most.
+  // Requests sent at a set time: when, what, and a try. Written by "Save".
+  function schedulesBox(b, d) {
+    const box = el('div', 'set-stack set-schedules');
+    const btn = (text, onClick, action) => {
+      const x = el('button', 'set-btn small', text);
+      x.type = 'button';
+      x.dataset.action = action;
+      x.addEventListener('click', () => {
+        armedClose = false;
+        onClick();
+      });
+      return x;
+    };
+    const saved = new Map((b.schedules || []).map((s) => [s.id, s]));
+    d.schedules.forEach((s, i) => {
+      const card = el('div', 'set-schedule');
+      card.dataset.i = String(i);
+      const every = s.when.startsWith('every ');
+      const [group, rest] = s.when.split(' ');
+      const line = el('div', 'set-inline wrap');
+      const on = named(t('settings.bots.scheduleOn'), toggle(s.enabled, (v) => { s.enabled = v; render(); }));
+      on.dataset.focusKey = `schedule-on-${i}`;
+      const day = named(t('settings.bots.scheduleDays'), select(
+        DAYS.map((x) => ({ value: x, label: t(`settings.bots.days.${x}`) })),
+        group,
+        (v) => {
+          s.when = v === 'every' ? 'every 2h' : `${v} ${every ? '09:00' : rest}`;
+          render();
+        }
+      ));
+      day.dataset.focusKey = `schedule-day-${i}`;
+      line.append(on, day);
+      if (every) {
+        const steps = EVERY.includes(rest) ? EVERY : [rest, ...EVERY];
+        const step = named(t('settings.bots.scheduleEvery'), select(steps.map((x) => ({ value: x, label: x.endsWith('m') ? t('settings.bots.minutes', { n: x.slice(0, -1) }) : t('settings.bots.hours', { n: x.slice(0, -1) }) })), rest, (v) => {
+          s.when = `every ${v}`;
+          render();
+        }));
+        step.dataset.focusKey = `schedule-every-${i}`;
+        line.append(step);
+      } else {
+        const time = el('input', 'set-input set-time');
+        time.type = 'time';
+        time.required = true;
+        time.value = rest.padStart(5, '0');
+        time.dataset.focusKey = `schedule-time-${i}`;
+        named(t('settings.bots.scheduleTime'), time);
+        time.addEventListener('input', () => {
+          if (time.value) s.when = `${group} ${time.value}`;
+          armedClose = false;
+        });
+        line.append(time);
+      }
+      const old = saved.get(s.id);
+      const same = !!old && JSON.stringify([old.when, old.prompt, old.cwd, old.enabled]) === JSON.stringify([s.when, s.prompt, s.cwd, s.enabled]);
+      if (same && old.next) line.append(el('span', 'set-unit', t('settings.bots.scheduleNext', { next: old.next })));
+      const prompt = el('textarea', 'set-textarea short');
+      prompt.rows = 2;
+      prompt.maxLength = 4000;
+      prompt.value = s.prompt;
+      prompt.placeholder = t('settings.bots.schedulePrompt');
+      prompt.dataset.focusKey = `schedule-prompt-${i}`;
+      prompt.setAttribute('aria-label', t('settings.bots.schedulePromptLabel'));
+      const folder = textInput(s.cwd || '', (v) => { s.cwd = v; sync(); }, { focusKey: `schedule-cwd-${i}`, placeholder: t('settings.bots.scheduleFolder') });
+      folder.setAttribute('aria-label', t('settings.bots.scheduleFolder'));
+      const run = btn(t('settings.bots.scheduleRun'), async () => {
+        const r = await opts.api.runSchedule(b.id, s.id);
+        setMessage(r.error || t('settings.bots.scheduleStarted'), r.error ? 'err' : 'ok');
+      }, 'schedule-run');
+      // What is saved is what runs: changes first.
+      const sync = () => {
+        const ok = !!old && JSON.stringify([old.when, old.prompt, old.cwd, old.enabled]) === JSON.stringify([s.when, s.prompt, s.cwd, s.enabled]);
+        run.disabled = !ok;
+        run.title = ok ? '' : t('settings.bots.scheduleSaveFirst');
+      };
+      prompt.addEventListener('input', () => {
+        s.prompt = prompt.value;
+        armedClose = false;
+        sync();
+      });
+      sync();
+      const tools = el('div', 'set-inline wrap');
+      tools.append(folder, run, btn(t('settings.bots.scheduleRemove'), () => {
+        d.schedules.splice(i, 1);
+        render();
+      }, 'schedule-remove'));
+      card.append(line, prompt, tools);
+      box.append(card);
+    });
+    const add = btn(t('settings.bots.scheduleAdd'), () => {
+      d.schedules.push({ id: '', when: 'weekdays 09:00', prompt: '', cwd: '', enabled: true });
+      render();
+      const f = root.querySelector(`[data-focus-key="schedule-prompt-${d.schedules.length - 1}"]`);
+      if (f) f.focus();
+    }, 'schedule-add');
+    add.disabled = d.schedules.length >= 10;
+    box.append(add);
+    return box;
+  }
+
   function startersInput(value, onChange, focusKey) {
     const a = el('textarea', 'set-textarea');
     a.rows = 3;

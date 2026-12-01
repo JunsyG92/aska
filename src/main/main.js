@@ -1437,10 +1437,41 @@ function registerIpc() {
       if (accel && (accel === cfg.shortcut || accel === cfg.selectionShortcut)) return { errors: { shortcut: t('settings.errors.botShortcutAska') } };
       if (other) return { errors: { shortcut: t('settings.errors.botShortcutTaken', { bot: other.label }) } };
     }
+    // The folder of a schedule, as the window shows it ("~/projects").
+    if (req.values && Array.isArray(req.values.schedules)) {
+      req.values.schedules = req.values.schedules.map((s) => (s && typeof s.cwd === 'string' ? { ...s, cwd: s.cwd.trim() ? homePath(s.cwd.trim()) : undefined } : s));
+    }
     const r = saveBot(bot.dir, req.values, { agents, allowAutoMode: cfg.allowAutoMode });
     if (r.errors) return r;
     reloadBots();
     return { bots: botsList(), state: publicState() };
+  });
+  // "Run now": tries a schedule, read-only as at its time; its times do not change.
+  handle('aska:schedule-run', (req) => {
+    const bot = req && typeof req.botId === 'string' && Object.hasOwn(bots, req.botId) ? bots[req.botId] : null;
+    const schedule = bot ? bot.schedules.find((s) => s.id === req.id) : null;
+    if (!schedule) return { error: t('errors.unknownBot') };
+    const r = makeScheduler().runNow(bot, schedule);
+    if (r.error) return { error: r.error === 'busy' ? t('schedules.running') : t('errors.tooManyRuns', { max: MAX_RUNS }) };
+    refreshTray();
+    return { ok: true };
+  });
+  handle('aska:schedule-list', () => Object.values(bots).flatMap((b) => publicSchedules(b).map((s) => ({ ...s, bot: b.id, label: b.label }))));
+  // "/schedule @bot weekdays 09:00 text": first what it would do, then written on confirm.
+  handle('aska:schedule-add', (req) => {
+    const c = require('./schedules').parseCommand(req && typeof req.text === 'string' ? req.text.slice(0, 5000) : '');
+    if (!c) return { error: t('schedules.usage') };
+    const id = c.botId || (req && typeof req.botId === 'string' ? req.botId : null);
+    if (!id) return { error: t('schedules.noBot') };
+    if (!Object.hasOwn(bots, id)) return { error: t('errors.unknownBot') };
+    const bot = bots[id];
+    if (req.confirm !== true) return { confirm: true, bot: id, label: bot.label, when: c.when, prompt: c.prompt };
+    const list = [...bot.schedules.map((s) => ({ id: s.id, when: s.when, prompt: s.prompt, cwd: s.cwd || undefined, enabled: s.enabled })), { when: c.when, prompt: c.prompt, enabled: true }];
+    const r = saveBot(bot.dir, { schedules: list }, { agents, allowAutoMode: cfg.allowAutoMode });
+    if (r.errors) return { error: Object.values(r.errors)[0] };
+    reloadBots();
+    const made = Object.hasOwn(bots, id) ? publicSchedules(bots[id]).pop() : null;
+    return { added: true, bot: id, when: c.when, next: made ? made.next : null };
   });
   // /remember: a dated entry at the end of the bot's MEMORY.md, written by Aska
   // (never by the agent). The next request gets it; its session starts again
@@ -1728,6 +1759,7 @@ function botsList() {
       memory: b.memoryAll || '',
       memoryOn: b.memoryOn,
       starters: b.starters,
+      schedules: publicSchedules(b),
       autoCopy: b.autoCopy,
       memoryPrev: fs.existsSync(path.join(b.dir, 'MEMORY.md.prev')), // one undo of "Compact"
       topics: (b.topics || []).map((tp) => ({ name: tp.name, title: tp.title, length: tp.text.length })),
@@ -1753,10 +1785,19 @@ const botInTask = (id) =>
 
 const scheduledItems = () => Object.values(bots).flatMap((bot) => bot.schedules.filter((s) => s.enabled).map((schedule) => ({ bot, schedule })));
 
-// Started, or stopped, as the bots have schedules or not (nothing is loaded without any).
-function syncSchedules() {
+// As the window shows them: with their next run, as text.
+function publicSchedules(bot) {
+  return bot.schedules.map((s) => {
+    const next = s.enabled && scheduler ? scheduler.next(bot.id, s) : null;
+    return {
+      id: s.id, when: s.when, prompt: s.prompt, cwd: s.cwd ? tilde(s.cwd) : '', enabled: s.enabled,
+      next: next ? new Date(next).toLocaleString(getLanguage(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null,
+    };
+  });
+}
+
+function makeScheduler() {
   if (!scheduler) {
-    if (!scheduledItems().length) return;
     const { Scheduler } = require('./schedules');
     scheduler = new Scheduler({
       file: P.schedules,
@@ -1765,7 +1806,13 @@ function syncSchedules() {
       room: () => MAX_RUNS - tabs.running().length - (taskEngine ? taskEngine.active : 0) - scheduler.active,
     });
   }
-  scheduler.arm();
+  return scheduler;
+}
+
+// Started, or stopped, as the bots have schedules or not (nothing is loaded without any).
+function syncSchedules() {
+  if (!scheduler && !scheduledItems().length) return;
+  makeScheduler().arm();
 }
 
 // Scheduled answers not opened yet ("to see"): the history shows them first.

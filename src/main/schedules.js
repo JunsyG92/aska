@@ -107,6 +107,50 @@ function cleanSchedules(list, { checkDir }) {
   return { schedules, errors };
 }
 
+/** An id made from the request ("Rappelle-moi la pause" -> "rappelle-moi-la-pause"), not taken yet. */
+function newId(prompt, taken) {
+  const base = String(prompt).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').split('-').filter((x) => x.length > 1).join('-').slice(0, 24).replace(/-$/, '') || 'action';
+  for (let i = 1; ; i++) {
+    const id = i === 1 ? base : `${base}-${i}`;
+    if (!taken.includes(id)) return id;
+  }
+}
+
+/** As written in bot.json. */
+const toJson = (s) => ({ id: s.id, when: s.when, prompt: s.prompt, ...(s.cwd ? { cwd: s.cwd } : {}), ...(s.enabled ? {} : { enabled: false }) });
+
+/**
+ * The schedules sent by the settings, checked, as bot.json keeps them. before:
+ * what it holds; the ones it could not use (left out with a warning) stay there.
+ * Returns { list } or { error }.
+ */
+function saveSchedules(values, before, opts) {
+  if (!Array.isArray(values)) return { error: t('schedules.notAList') };
+  const unusable = (Array.isArray(before) ? before : []).filter((s) => cleanSchedules([s], opts).errors.length);
+  const taken = [...values, ...unusable].map((s) => (s && typeof s.id === 'string' ? s.id : '')).filter(Boolean);
+  const named = values.map((s) => {
+    if (!s || typeof s !== 'object' || s.id) return s;
+    const id = newId(s.prompt, taken);
+    taken.push(id);
+    return { ...s, id };
+  });
+  const r = cleanSchedules(named, opts);
+  if (r.errors.length) return { error: r.errors.join('\n') };
+  return { list: [...r.schedules.map(toJson), ...unusable] };
+}
+
+/**
+ * "/schedule" text: "[@bot] weekdays 09:00 text" or "[@bot] every 2h text".
+ * Returns { botId (null: the tab's), when, prompt } or null.
+ */
+function parseCommand(text) {
+  const words = String(text || '').trim().split(/\s+/);
+  const botId = words[0].startsWith('@') ? words.shift().slice(1).toLowerCase() : null;
+  const spec = parseWhen(words.slice(0, 2).join(' '));
+  const prompt = words.slice(2).join(' ');
+  return spec && prompt ? { botId, when: spec.text, prompt } : null;
+}
+
 const FACTS_MAX = 3;
 
 /** Asked of a bot with a memory: the facts worth keeping (the user decides). */
@@ -151,7 +195,11 @@ class Scheduler {
     Object.assign(this, { file, items, run, room, now });
     this.running = new Map(); // "bot/id" -> { handle, label, botId }
     this.timer = null;
-    const saved = readOwnedJson(file).data;
+    this.read();
+  }
+
+  read() {
+    const saved = readOwnedJson(this.file).data;
     this.state = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
   }
 
@@ -225,6 +273,15 @@ class Scheduler {
     return started;
   }
 
+  /** Runs one at once, to try it: its times do not change. Returns {} or { error: 'busy' | 'full' }. */
+  runNow(bot, schedule) {
+    const key = `${bot.id}/${schedule.id}`;
+    if (this.running.has(key)) return { error: 'busy' };
+    if (this.active >= MAX_AT_ONCE || this.room() <= 0) return { error: 'full' };
+    this.start(key, bot, schedule);
+    return {};
+  }
+
   start(key, bot, schedule) {
     let handle;
     try {
@@ -249,6 +306,7 @@ class Scheduler {
       return;
     }
     if (this.timer) return;
+    this.read(); // starting (again): as it was left
     const loop = () => {
       this.timer = setTimeout(loop, TICK_MS);
       if (this.timer.unref) this.timer.unref();
@@ -269,4 +327,4 @@ class Scheduler {
   }
 }
 
-module.exports = { parseWhen, lastDue, nextDue, cleanSchedules, Scheduler, factsInstruction, takeFacts, MIN_EVERY, MAX_PER_BOT, PROMPT_MAX, CATCH_UP_MS };
+module.exports = { parseWhen, lastDue, nextDue, cleanSchedules, Scheduler, saveSchedules, parseCommand, factsInstruction, takeFacts, MIN_EVERY, MAX_PER_BOT, PROMPT_MAX, CATCH_UP_MS };
