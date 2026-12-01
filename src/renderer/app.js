@@ -166,6 +166,16 @@
     syncMini();
   }
 
+  // Scheduled answers not opened yet: a count on the history button.
+  function setInbox(n) {
+    const btn = $('hist-btn');
+    if (n) btn.dataset.count = n > 9 ? '9+' : String(n);
+    else delete btn.dataset.count;
+    const label = n ? t('history.toSeeCount', { count: n }) : t('history.label');
+    btn.setAttribute('aria-label', label);
+    btn.title = n ? `${t('history.title')} · ${label}` : t('history.title');
+  }
+
   // Pinned: the chat stays visible when clicking elsewhere.
   function setPinned(v, save) {
     pinned = v;
@@ -563,8 +573,41 @@
     if (t.attached && t.attached.length) node.append(attachedEl(t.attached));
     node.append(meta, answerEl);
     if (t.notice) node.append(noticeEl(t, isLast));
+    if (t.facts && t.facts.length) node.append(factsEl(t));
     thread.append(node);
     return { node, meta, answerEl, text: t.answer || '' };
+  }
+
+  // Facts a scheduled answer proposes to remember: kept only on a click.
+  function factsEl(turn) {
+    const box = el('div', 'facts');
+    box.append(el('div', 'tk-log-title', t('tasks.rememberTitle')));
+    const id = convId;
+    turn.facts.forEach((fact, i) => {
+      const line = el('div', 'tk-remember');
+      const done = () => line.append(el('span', 'tk-remembered', t('tasks.remembered')));
+      line.append(el('span', 'tk-remember-text', fact));
+      if (turn.remembered.includes(i)) done();
+      else {
+        const btn = el('button', 'set-btn small', t('tasks.rememberFor', { bot: turn.bot }));
+        btn.type = 'button';
+        btn.dataset.action = 'remember';
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          const r = await api.rememberFromTurn(id, turn.ts, i);
+          if (r.error) {
+            btn.disabled = false;
+            return setStatus(r.error, 'err');
+          }
+          btn.remove();
+          done();
+          setStatus(t('tasks.rememberDone', { bot: r.bot }), 'ok');
+        });
+        line.append(btn);
+      }
+      box.append(line);
+    });
+    return box;
   }
 
   // Documents sent with a message, under it in the thread (a click opens the list).
@@ -674,6 +717,7 @@
     $('hist-btn').hidden = !s.historyEnabled;
     setPinned(!!s.pinned, false);
     setUnread(s.unread || 0);
+    setInbox(s.inbox || 0);
     setTabs(s.tabs || []);
     if (s.conversation.id !== convId) switchTo(s);
     else if (!running && s.conversation.turns.length !== turnCount) renderThread(s.conversation);
@@ -1491,6 +1535,8 @@
     histShown = histAll.filter(
       (c) => !q || [c.title, c.preview, c.cwd || '', ...c.agents.map((a) => a.label)].some((t) => t.toLowerCase().includes(q))
     );
+    // The scheduled answers not opened yet come first.
+    histShown = [...histShown.filter((c) => c.toSee), ...histShown.filter((c) => !c.toSee)];
     const n = histAll.length;
     $('hist-count').textContent = !n ? '' : q ? t('history.filtered', { shown: histShown.length, total: n }) : t('history.count', { count: n });
     histConfirm = null;
@@ -1507,11 +1553,12 @@
     let group = null;
     histShown.forEach((c, i) => {
       const w = whenOf(c.updatedAt);
-      if (w.group !== group) {
-        group = w.group;
+      const g = c.toSee ? t('history.toSee') : w.group;
+      if (g !== group) {
+        group = g;
         nodes.push(el('div', 'hist-group', group));
       }
-      const row = el('div', 'hist-item' + (c.id === convId ? ' current' : ''));
+      const row = el('div', 'hist-item' + (c.id === convId ? ' current' : '') + (c.toSee ? ' to-see' : '') + (c.failed ? ' failed' : ''));
       row.setAttribute('role', 'option');
       row.dataset.id = c.id;
       const dots = el('span', 'dots');
@@ -1521,7 +1568,7 @@
         dots.append(d);
       }
       const sub = el('div', 'hist-sub');
-      const facts = [c.agents.map((a) => a.label).join(', '), t('history.messages', { count: c.turns }), c.cwd].filter(Boolean);
+      const facts = [c.failed ? t('history.failed') : null, c.agents.map((a) => a.label).join(', '), t('history.messages', { count: c.turns }), c.cwd].filter(Boolean);
       sub.append(dots, el('span', null, facts.join(' · ')));
       const del = el('button', 'hist-del', t('history.delete'));
       del.type = 'button';
@@ -1963,6 +2010,20 @@
     input.focus();
   });
   api.onUnread(setUnread);
+  api.onInbox(async (n) => {
+    setInbox(n);
+    if (view !== 'history' || histConfirm) return;
+    histAll = await api.listConversations();
+    if (view === 'history') renderHistory();
+  });
+  // System tray icon menu: the history, which starts with what is to see.
+  api.onOpenInbox(async () => {
+    if (view === 'settings' && !window.AskaSettings.requestClose()) return;
+    if (view === 'tasks') await showTasks(false);
+    if (pendingTrust || menuOpen || $('hist-btn').hidden) return;
+    setMini(false);
+    showHistory(true);
+  });
   $('pin-btn').addEventListener('click', () => { setPinned(!pinned, true); input.focus(); });
   api.onWillHide(() => {
     panel.classList.remove('in');

@@ -168,6 +168,11 @@ process.stdin.on('end', async () => {
       report = '\n\n' + JSON.stringify({ status: 'done', summary: 'Node 26 en place. Les tests passent.', commits, followUp: '', remember: prompt.includes('[remember]') ? ['Les tests se lancent avec npm test'] : [] });
       j({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: report } } });
     }
+    // A scheduled request: a fact proposed to remember, if told to.
+    if (prompt.includes('[fait]') && prompt.includes('{"remember"')) {
+      report = '\n\n' + JSON.stringify({ remember: ['La pause est à 10 h 30'] });
+      j({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: report } } });
+    }
     j({ type: 'assistant', message: { content: [{ type: 'text', text: words.join('') + report }, { type: 'tool_use', name: 'Read', input: { file_path: 'src/main/main.js' } }] } });
     await sleep(Number(process.env.FAKE_DELAY || 15) * 20);
     j({ type: 'result', subtype: 'success', is_error: false, result: 'fin', permission_denials: prompt.includes('deny') ? [{ tool_name: 'Bash' }, { tool_name: 'Edit' }] : [] });

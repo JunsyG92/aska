@@ -1488,3 +1488,27 @@ kbd {
 }
 .q-doc:hover { color: var(--text); }
 .q-doc.err { color: var(--err); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--err) 55%, transparent); }
+
+/* ---------- scheduled answers ---------- */
+
+#hist-btn { position: relative; }
+#hist-btn[data-count]::after {
+  content: attr(data-count);
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--ok);
+  color: var(--surface);
+  font: 700 9.5px/14px var(--font);
+  text-align: center;
+  pointer-events: none;
+}
+.hist-item.to-see .hist-title { font-weight: 700; }
+.hist-item.to-see .hist-title::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--ok); vertical-align: 1px; }
+.hist-item.failed .hist-title::before { background: var(--err); }
+.hist-item.failed .hist-sub span:last-child { color: var(--err); }
+.facts { display: grid; gap: 4px; margin: 8px 0 4px; padding-top: 8px; border-top: 1px solid var(--line); }

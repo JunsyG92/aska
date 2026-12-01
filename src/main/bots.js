@@ -502,6 +502,12 @@ function saveBot(dir, values, { agents = {}, allowAutoMode = false } = {}) {
   return {};
 }
 
+/** Facts an agent proposes to remember: one line each, no duplicate, max at most. */
+function cleanFacts(list, max = 3) {
+  const one = (r) => (typeof r === 'string' ? r.replace(/\0/g, '').replace(/\s+/g, ' ').trim().slice(0, ENTRY_MAX) : '');
+  return [...new Set((Array.isArray(list) ? list : []).map(one).filter(Boolean))].slice(0, max);
+}
+
 // The local day, as written in the entries: "2026-11-27".
 const day = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
@@ -1195,4 +1201,4 @@ function fingerprint(text) {
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 
-module.exports = { exportBot, parseBotFile, writeImported, BOT_FILE_MAX, cleanStarters, STARTERS_MAX, MAKER_ID, botSheets, loadBotFrom, COLOR_RE, isRemote, draftPrompt, parseDraft, DESCRIPTION_MAX, cleanAllow, loadBots, saveBot, createBot, deleteBot, idFromLabel, seedBots, sanitizeSvg, importAvatar, clearAvatar, recentEntries, systemText, botBlock, fingerprint, invocationFor, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, loadTopics, topicsIn, topicDocs, exportMemory, TOPICS_MAX, TOPIC_MAX, SOUL_WARN, SOUL_MAX, MEMORY_MAX, MEMORY_FILE_MAX, ENTRY_MAX };
+module.exports = { exportBot, parseBotFile, writeImported, BOT_FILE_MAX, cleanStarters, STARTERS_MAX, MAKER_ID, botSheets, loadBotFrom, COLOR_RE, isRemote, draftPrompt, parseDraft, DESCRIPTION_MAX, cleanAllow, loadBots, saveBot, createBot, deleteBot, idFromLabel, seedBots, sanitizeSvg, importAvatar, clearAvatar, recentEntries, systemText, botBlock, fingerprint, invocationFor, addMemoryEntry, cleanFacts, compactPrompt, parseCompact, replaceMemory, undoMemory, loadTopics, topicsIn, topicDocs, exportMemory, TOPICS_MAX, TOPIC_MAX, SOUL_WARN, SOUL_MAX, MEMORY_MAX, MEMORY_FILE_MAX, ENTRY_MAX };

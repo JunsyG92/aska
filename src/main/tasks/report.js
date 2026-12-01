@@ -11,7 +11,7 @@ const LANG_NAMES = { en: 'English', fr: 'French' };
 const SUMMARY_MAX = 1000;
 const COMMITS_MAX = 20;
 const REMEMBER_MAX = 3;
-const { ENTRY_MAX } = require('../bots');
+const { cleanFacts } = require('../bots');
 
 /** Asked at the end of each subtask's instruction (the agent reads English). */
 function reportInstruction(lang = 'en') {
@@ -50,7 +50,7 @@ function parseReport(answer) {
       commits: (Array.isArray(j.commits) ? j.commits : []).map((c) => text(c, 200)).filter(Boolean).slice(0, COMMITS_MAX),
       followUp: text(j.followUp, SUMMARY_MAX),
       // Facts the bot proposes to remember: one line each; written only when the user says so.
-      remember: [...new Set((Array.isArray(j.remember) ? j.remember : []).map((r) => text(r, ENTRY_MAX).replace(/\s+/g, ' ')).filter(Boolean))].slice(0, REMEMBER_MAX),
+      remember: cleanFacts(j.remember, REMEMBER_MAX),
     };
   }
   return null;

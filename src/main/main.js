@@ -299,6 +299,10 @@ function publicTurn(t) {
     sources: Number.isInteger(t.sources) ? t.sources : 0,
     topics: Array.isArray(t.topics) ? t.topics.filter((x) => typeof x === 'string') : [],
     attached: Array.isArray(t.attached) ? t.attached : [],
+    // A scheduled answer: the facts it proposes to remember, and those already kept.
+    ts: t.ts,
+    facts: Array.isArray(t.facts) ? t.facts.filter((x) => typeof x === 'string') : [],
+    remembered: Array.isArray(t.remembered) ? t.remembered.filter(Number.isInteger) : [],
   };
 }
 
@@ -330,6 +334,8 @@ function publicList() {
     turns: c.turns,
     preview: c.preview,
     cwd: c.cwd ? tilde(c.cwd) : null,
+    toSee: c.toSee,
+    failed: c.failed,
     agents: c.agents.map((label, i) => ({ label, color: agents[c.agentIds[i]] ? agents[c.agentIds[i]].color : '#888888' })),
   }));
 }
@@ -375,6 +381,7 @@ function publicState() {
     historyEnabled: cfg.savePrompts,
     pinned,
     unread,
+    inbox: inboxCount(),
   };
 }
 
@@ -624,6 +631,7 @@ function openConversationById(cid) {
   if (typeof cid !== 'string' || !cid) return { error: t('errors.conversationNotFound') };
   const r = tabs.open(cid);
   if (r.error) return r;
+  markSeen(r.tab.conv);
   syncCwd();
   saveState();
   pushTabs();
@@ -640,7 +648,7 @@ function toggleWindow() {
 function refreshTray() {
   if (!tray) return;
   const labels = [...(tabs ? tabs.running().map((tab) => tab.run.label) : []), ...(scheduler ? [...scheduler.running.values()].map((r) => r.label) : [])];
-  tray.update({ running: labels.length, agentLabels: labels, visible: !!win && win.isVisible() });
+  tray.update({ running: labels.length, agentLabels: labels, visible: !!win && win.isVisible(), toSee: inboxCount() });
 }
 
 function setupTray() {
@@ -665,6 +673,11 @@ function setupTray() {
         for (const tab of tabs ? tabs.running() : []) tab.run.handle.cancel();
         if (scheduler) scheduler.cancelAll();
         if (taskEngine) taskEngine.stopAll();
+      },
+      inbox: () => {
+        if (!win) return;
+        showWindow();
+        win.webContents.send('aska:open-inbox');
       },
       tasks: () => {
         if (!win) return;
@@ -1174,7 +1187,28 @@ function registerIpc() {
     // No id: the active tab. A malformed id is refused, never replaced.
     const id = !req || req.id === undefined ? tabs.activeId : typeof req.id === 'string' ? req.id : null;
     const r = tabs.close(id, { force: !!(req && req.force === true), cwd });
+    flushBehind(); // a place for an answer that waited for one
     return tabChanged(r.needsConfirm ? { needsConfirm: id } : r.error ? { error: r.error } : {});
+  });
+  // "Remember for @bot": a fact proposed by a scheduled answer, written only on this click, once.
+  handle('aska:turn-remember', (req) => {
+    const id = req && typeof req.id === 'string' ? req.id : '';
+    const tab = tabs.get(id);
+    const conv = tab ? tab.conv : store.load(id);
+    const turn = conv && conv.scheduled ? conv.turns.find((x) => x.ts === req.ts) : null;
+    const fact = turn && Array.isArray(turn.facts) && Number.isInteger(req.i) ? turn.facts[req.i] : null;
+    if (typeof fact !== 'string') return { error: t('errors.conversationNotFound') };
+    const bot = typeof turn.bot === 'string' && Object.hasOwn(bots, turn.bot) ? bots[turn.bot] : null;
+    if (!bot) return { error: t('errors.unknownBot') };
+    if (!bot.memoryOn) return { error: t('bots.memory.disabled', { bot: bot.label }) };
+    turn.remembered = Array.isArray(turn.remembered) ? turn.remembered : [];
+    if (turn.remembered.includes(req.i)) return { error: t('tasks.rememberedAlready') };
+    const r = addMemoryEntry(bot.dir, fact);
+    if (r.error) return { error: r.error };
+    turn.remembered.push(req.i);
+    store.keep(conv);
+    reloadBots();
+    return { bot: bot.label };
   });
   handle('aska:conv-new', () => {
     const r = tabs.create(cwd);
@@ -1190,6 +1224,7 @@ function registerIpc() {
     // A conversation open in a working tab is not deleted.
     if (tabs.forget(cid, cwd).error) return publicList();
     store.delete(cid);
+    pushInbox();
     syncCwd();
     saveState();
     return publicList();
@@ -1733,6 +1768,47 @@ function syncSchedules() {
   scheduler.arm();
 }
 
+// Scheduled answers not opened yet ("to see"): the history shows them first.
+// Their ids are kept in a small file: counting them never reads the conversations.
+let inboxIds = null;
+function inbox() {
+  if (!inboxIds) {
+    const r = sec.readOwnedJson(P.inbox);
+    inboxIds = new Set((Array.isArray(r.data) ? r.data : []).filter((id) => typeof id === 'string').slice(0, 200));
+  }
+  return inboxIds;
+}
+const inboxCount = () => (cfg.savePrompts ? inbox().size : 0);
+
+// add, remove: ids. One whose conversation is gone (deleted, too old) leaves too.
+function pushInbox({ add = null, remove = null } = {}) {
+  const ids = inbox();
+  const before = [...ids].join();
+  if (add) ids.add(add);
+  if (remove) ids.delete(remove);
+  for (const id of ids) if (!store.exists(id)) ids.delete(id);
+  if ([...ids].join() !== before) {
+    try {
+      sec.writePrivate(P.inbox, JSON.stringify([...ids]));
+    } catch { /* a convenience */ }
+  }
+  if (win && !win.isDestroyed()) win.webContents.send('aska:inbox', inboxCount());
+  refreshTray();
+}
+
+function markSeen(conv) {
+  if (!conv.unread) return;
+  delete conv.unread;
+  store.keep(conv);
+  pushInbox({ remove: conv.id });
+}
+
+// Conversations are not saved, and every tab is taken: the answer waits for a place.
+const behind = [];
+function flushBehind() {
+  while (behind.length && tabs.addBehind(behind[0])) behind.shift();
+}
+
 // A request of a bot at a set time, nobody there to answer a question: always
 // read-only, without any of its allowed commands, in a folder that needs no
 // approval. It makes a conversation of its own, with the failure if it fails.
@@ -1746,8 +1822,15 @@ function runScheduled({ bot, schedule }) {
   const turn = { agent: bot.agent, label: agent ? agent.label : bot.agent, model: null, mode: 'read', prompt: schedule.prompt, answer: '', status: 'running', ts: startedAt, bot: bot.id, botLabel: bot.label };
   conv.turns.push(turn);
 
+  const { factsInstruction, takeFacts } = require('./schedules');
   const finish = (res, { inv = null, cwd = folder, error = null } = {}) => {
     const ok = !error && res.ok;
+    // Facts proposed to remember: taken out of the answer, kept only on a click.
+    if (bot.memoryOn) {
+      const r = takeFacts(turn.answer);
+      turn.answer = r.answer;
+      if (r.facts.length) turn.facts = r.facts;
+    }
     turn.status = ok ? 'ok' : res.reason === 'cancel' ? 'cancel' : 'error';
     turn.durationMs = res.durationMs || 0;
     if (turn.status === 'error') {
@@ -1755,8 +1838,22 @@ function runScheduled({ bot, schedule }) {
       turn.notice = { kind: 'error', text: [text, (res.stderrTail || '').slice(-1500)].filter(Boolean).join('\n\n') };
     }
     // Conversations are not saved: the answer goes to a tab, or it would be lost.
-    if (cfg.savePrompts) store.save(conv);
-    else tabs.addBehind(conv);
+    if (cfg.savePrompts) {
+      if (turn.status !== 'cancel') conv.unread = true;
+      store.save(conv);
+      store.pruneScheduled(key);
+      pushInbox({ add: turn.status !== 'cancel' ? conv.id : null });
+    } else {
+      behind.push(conv);
+      if (behind.length > 20) behind.shift();
+      flushBehind();
+    }
+    const seen = { visible: !!win && win.isVisible() && !hideTimer && !blurTimer, focused: !!win && win.isFocused(), mini, status: turn.status };
+    if (shouldNotify(cfg.notify, seen)) {
+      const content = notificationContent({ agentLabel: bot.label, status: turn.status, answer: turn.answer, notice: turn.notice, title: conv.title || schedule.prompt.slice(0, 60), preview: cfg.notifyPreview });
+      notifier({ conversationId: conv.id, ...content });
+    }
+    if (turn.status !== 'cancel' && (!seen.visible || mini)) setUnread(unread + 1);
     sec.appendAudit(P.audit, {
       ts: startedAt, schedule: key, agent: bot.agent, bot: bot.id, mode: 'read', cwd,
       bin: agent ? agent.binPath : undefined, argv: inv ? inv.logArgv : undefined, conversation: conv.id, model: turn.model,
@@ -1784,7 +1881,8 @@ function runScheduled({ bot, schedule }) {
   const notes = src.buildSourcesBlock(topicDocs(topics), src.budgetFor(agent));
   let inv;
   try {
-    inv = invocationFor({ agent, mode: 'read', prompt: schedule.prompt, turns: [], bot, model: turn.model, excess, canPass, allow: [], withDocs: notes ? (body) => src.withSources(notes, body) : null });
+    const prompt = bot.memoryOn ? [schedule.prompt, factsInstruction()].join('\n\n') : schedule.prompt;
+    inv = invocationFor({ agent, mode: 'read', prompt, turns: [], bot, model: turn.model, excess, canPass, allow: [], withDocs: notes ? (body) => src.withSources(notes, body) : null });
   } catch (e) {
     return refused(e.message);
   }

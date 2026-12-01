@@ -116,6 +116,7 @@ module.exports = {
   tray: {
     unavailable: 'System tray icon unavailable: {error}',
     idle: 'Aska',
+    toSee: { one: '{count} scheduled answer to see', other: '{count} scheduled answers to see' },
     running: {
       one: 'Aska: {agents} running…',
       other: 'Aska: {count} requests running ({agents})',
@@ -858,6 +859,9 @@ module.exports = {
       waveNothing: 'No next wave: the goal is reached',
     },
     history: {
+      toSee: 'To see',
+      toSeeCount: { one: '{count} scheduled answer to see', other: '{count} scheduled answers to see' },
+      failed: 'Failed',
       older: 'Older',
       today: 'Today',
       yesterday: 'Yesterday',
