@@ -15,9 +15,9 @@ const MANAGED = [
   'language', 'defaultAgent', 'defaultMode', 'timeoutSec',
   'alwaysOnTop', 'tray', 'shortcut', 'selectionShortcut',
   'notify', 'notifyPreview', 'notifySound', 'savePrompts',
-  'keybindings',
+  'mcpOnDemand', 'keybindings',
 ];
-const BOOLEANS = ['alwaysOnTop', 'tray', 'notifyPreview', 'notifySound', 'savePrompts'];
+const BOOLEANS = ['alwaysOnTop', 'tray', 'notifyPreview', 'notifySound', 'savePrompts', 'mcpOnDemand'];
 const NOTIFY = ['hidden', 'unfocused', 'never'];
 const MODES = ['read', 'edit']; // never "auto" by default
 const TIMEOUT = { min: 5, max: 3600 };
@@ -63,6 +63,7 @@ function settingsView(cfg) {
     notifyPreview: src.notifyPreview,
     notifySound: src.notifySound,
     savePrompts: src.savePrompts,
+    mcpOnDemand: src.mcpOnDemand,
   });
   return {
     values: { ...pick(cfg), keybindings: Object.fromEntries(ACTIONS.map((a) => [a, kbText(cfg.keybindings[a] || [])])) },

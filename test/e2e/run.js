@@ -50,7 +50,20 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
   wrap('cursor-agent', 'stream');
   wrap('ollama', 'ollama');
   wrap('codex', ''); // behavior chosen by a [mode] tag in the prompt
-  const calls = () => fs.readFileSync(callLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  // The MCP arguments Aska adds (see src/main/mcp.js) are set apart in `mcp`: the
+  // assertions on the rest of the command line stay the same (test/e2e/mcp.js covers them).
+  const withoutMcp = (c) => {
+    const args = [];
+    const mcp = [];
+    for (let i = 0; i < c.args.length; i++) {
+      const a = c.args[i];
+      if (a === '--mcp-config' || a === '--allowedTools') mcp.push(a, c.args[++i]);
+      else if (a === '--strict-mcp-config') mcp.push(a);
+      else args.push(a);
+    }
+    return { ...c, args, mcp };
+  };
+  const calls = () => fs.readFileSync(callLog, 'utf8').trim().split('\n').map((l) => withoutMcp(JSON.parse(l)));
 
   // App environment: isolated home folder and PATH (Windows: profile and AppData).
   const notifyLog = path.join(home, 'notifications.jsonl');
@@ -226,8 +239,12 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
       for (const end = Date.now() + ms; Date.now() < end;) out.push(await bounds());
       return out;
     };
+    // Window actions are grouped in the "…" menu, which closes once one is picked.
+    await page.click('#more-btn');
+    assert.equal(await page.isVisible('#more-menu'), true);
     await page.click('#wide-btn');
     const shrinking = await samples(450);
+    assert.equal(await page.isVisible('#more-menu'), false);
     await page.waitForTimeout(200);
     const reduced = await bounds();
     // Animated: at least one frame differs from both the start and the end (on a small
@@ -263,6 +280,9 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     let log = calls();
     assert.equal(log.length, 2);
     assert.ok(!log[0].args.includes('--resume') && !log[0].args.includes('--model'));
+    // No MCP server asked for: Claude Code loads none of its own either.
+    assert.equal(log[0].mcp[0], '--mcp-config');
+    assert.equal(log[0].mcp[2], '--strict-mcp-config');
     assert.deepEqual(log[1].args.slice(-2), ['--resume', 'sess-0001-abcd']);
     assert.equal(log[1].stdin, 'And the preload file?');
 
@@ -367,8 +387,8 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     const small = await bounds();
     assert.ok(small.width < 400 && small.height < 90, `pill ${JSON.stringify(small)}`);
     assert.equal(await page.textContent('#mini-status'), 'Cancelled');
+    assert.equal(await page.isVisible('#more-btn'), false);
     assert.equal(await page.isVisible('#hist-btn'), false);
-    assert.equal(await page.isVisible('#new-btn'), false);
     assert.ok(small.width < 300, `pill too wide: ${small.width}`);
     await shot('5-mini-light');
     await page.click('#mini-btn');

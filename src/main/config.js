@@ -51,6 +51,7 @@ const DEFAULTS = {
   notifyPreview: true, // start of the answer in the notification
   notifySound: true,
   envPassthrough: [],
+  mcpOnDemand: true, // MCP servers: only the ones asked for in a conversation (none by default)
   language: 'auto', // auto (system language) | en | fr
   keybindings: {}, // shortcuts inside the window, by action (see keys.js)
   commands: {}, // "/" commands of the user: name -> { prompt, description, agent, mode, model }
@@ -169,6 +170,7 @@ function loadConfig(file, { systemLangs = null } = {}) {
   else if (u.notify === false) cfg.notify = 'never';
   if (typeof u.notifyPreview === 'boolean') cfg.notifyPreview = u.notifyPreview;
   if (typeof u.notifySound === 'boolean') cfg.notifySound = u.notifySound;
+  if (typeof u.mcpOnDemand === 'boolean') cfg.mcpOnDemand = u.mcpOnDemand;
   if (Array.isArray(u.envPassthrough)) {
     cfg.envPassthrough = u.envPassthrough.filter((s) => typeof s === 'string' && /^[A-Za-z_][A-Za-z0-9_]*\*?$/.test(s));
   }

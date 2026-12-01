@@ -31,6 +31,7 @@ driven by their official CLIs. Linux, macOS and Windows.
 - 🛡️ **Read-only by default**: the agent changes nothing until you switch modes, and never without your approval for the folder.
 - 📌 **Out of the way or always there**: a click outside hides the chat; pinned, it stays on top where you put it. Minimized to a pill, it shows you how the agent is doing.
 - 🔔 **Notified as soon as the AI answers**: a system notification (agent and start of the answer) when the chat is hidden or minimized; one click brings you back to the conversation.
+- 🔌 **MCP servers on demand**: the ones configured in Claude Code, Codex, Copilot and Cursor, plus the apps that declare themselves to Aska. A conversation starts with none; `@name` in a message (or `Ctrl+I`) turns one on, with its reading tools only.
 - 📎 **Your documents as context**: drop files or links on the window (or `Ctrl+D`, `/add`); they show above the field and their text goes to the agent with your requests.
 - ⌨️ **`/` commands**: `/model`, `/mode`, `/cd`, `/codex …` from the field, and your own prompts as commands (`/trad bonjour`).
 - 🌗 **Light or dark**, following your system theme.
@@ -178,6 +179,7 @@ The help lists the options, the shortcuts, and above all **the status of each ag
 | `Ctrl+H` | history: type to search, `Enter` to open, `Del` twice to delete |
 | `Ctrl+O` | working folder (right-click the folder: back to the scratch space) |
 | `Ctrl+D` | [documents and links](#documents-and-links) given to the agent in this conversation |
+| `Ctrl+I` | [MCP servers](#mcp-servers) of the conversation |
 | `↑` / `↓` | recall a message already sent |
 | `Ctrl+Shift+C` | copy the last answer |
 | `Ctrl+R` | after denied actions: run the request again in the next mode (the button of the last answer) |
@@ -190,7 +192,9 @@ The help lists the options, the shortcuts, and above all **the status of each ag
 
 The shortcuts that use `Ctrl` can be changed in the [settings](#settings) or with `"keybindings"` in the [configuration](#configuration); the tooltips and `aska --help` show the ones you chose.
 
-A click outside the chat hides it (it fades first, then disappears after 1.5 s: time to drag a file onto it from another window); the agent keeps working. To keep it visible, pin it (📌 or `Ctrl+P`): the choice is remembered. Minimized to a pill, it always stays visible. The window is moved with the handle on the left or the bottom bar, and its position is remembered. As soon as the AI answers, the window switches to a **large view**, 70% of the screen and centered, to read comfortably. The ⤡ button (or `Ctrl+E`) brings it back to its normal size, and that choice holds for the conversation; a new or empty tab starts at the normal size.
+The bar keeps three buttons: **⋯** (new tab, conversations, MCP servers, large view, pin, settings, each with its shortcut), minimize and hide.
+
+A click outside the chat hides it (it fades first, then disappears after 1.5 s: time to drag a file onto it from another window); the agent keeps working. To keep it visible, pin it (**⋯** then *Pin*, or `Ctrl+P`; a dot on **⋯** shows it is pinned): the choice is remembered. Minimized to a pill, it always stays visible. The window is moved with the handle on the left or the bottom bar, and its position is remembered. As soon as the AI answers, the window switches to a **large view**, 70% of the screen and centered, to read comfortably. *Normal size* in **⋯** (or `Ctrl+E`) brings it back to its normal size, and that choice holds for the conversation; a new or empty tab starts at the normal size.
 
 While Aska is running, its icon stays in the system tray (top right on GNOME).
 A green dot is added while a request is running, and the tooltip says which
@@ -214,6 +218,7 @@ Type `/` in the field: a list of commands opens above it (`↑` `↓` to choose,
 | `/cd ~/project` | change the working folder (`~` and relative paths accepted; `/cd` alone opens the picker) |
 | `/add ~/notes/brief.md`, `/add https://…` | give a [document or a link](#documents-and-links) to the agent (`/add` alone opens the file picker) |
 | `/sources` | documents and links of the conversation |
+| `/mcp hark` | turn an [MCP server](#mcp-servers) on or off for the conversation (`/mcp` alone opens the list) |
 | `/retry` | send the last request of the conversation again |
 | `/copy`, `/history`, `/settings`, `/pin`, `/mini` | same as their shortcuts |
 
@@ -288,6 +293,29 @@ A conversation can carry **documents and links**: a brief, meeting notes, a spec
 - 20 documents at most. Their text is sent with each request (once per session with Claude, which keeps it), within a budget: about 240,000 characters when the request goes through stdin (Claude, Codex), 40,000 when it is passed as an argument (Copilot, Cursor; 8,000 on Windows). Beyond it, the longest documents are truncated, and the agent is told.
 
 What you attach is sent to the agent's provider, like the text of your requests. Files in `~/.ssh`, `~/.gnupg`, `~/.aws` and similar folders are refused.
+
+### MCP servers
+
+Aska can give the agent **MCP servers** (connectors to your tools: notes, tickets, meetings, docs…), but **only the ones you ask for, conversation by conversation**: each server adds its tools to the context of every request, so loading them all would fill it for nothing.
+
+- **Where they come from**: the servers already configured in Claude Code (`~/.claude.json`), Codex (`~/.codex/config.toml`), Copilot (`~/.copilot/mcp-config.json`) and Cursor (`~/.cursor/mcp.json`), plus the **Aska Link** apps installed on the machine (see below). A server configured in several CLIs is listed once.
+- **Turning one on**: type `@name` in a message (`What was decided yesterday? @hark`), or `/mcp name`, or open the list with `Ctrl+I` (or the 🔌 chip, or **⋯**) and press `Enter` on it. It stays on for the rest of the conversation, which remembers it; the chip at the bottom shows the active ones, and each answer says which servers it had.
+- **Read only, for now**: the agent only gets the tools of a server that read. Aska puts its own proxy between the CLI and the server: the other tools are left out of the list, and a call to one is refused without reaching the server. A tool counts as reading when the server marks it so (`readOnlyHint`), otherwise from its name (`get_…`, `list_…`, `search_…`, with no `create`, `delete`, `send`… in it). `→` in the list starts the server and shows which tools the agent gets.
+- **Per CLI**: Claude Code, Codex and Copilot receive exactly the servers of the conversation, and their own servers are turned off for that request (`"mcpOnDemand": false` in the configuration, or the setting, loads them too). Cursor has no option for this: it keeps its own servers, and the answer says that the ones of Aska were not given to it. Ollama has no tools.
+- **Not yet**: remote servers (a URL rather than a command) are listed but cannot be turned on, and nothing can be written through a server.
+
+An **Aska Link** app declares itself with a JSON file in `~/.local/share/aska-link/apps/` (macOS: `~/Library/Application Support/aska-link/apps/`, Windows: `%LOCALAPPDATA%\aska-link\apps\`), owned by you and not writable by others:
+
+```json
+{
+  "id": "hark",
+  "name": "Hark",
+  "description": "Meetings, transcripts and tasks",
+  "mcp": { "command": "hark-engine", "args": ["mcp"], "env": {} }
+}
+```
+
+The server environment (keys, often) is written in a private file for the length of a request, never on a command line nor shown in the window.
 
 ## Models
 
@@ -368,6 +396,11 @@ In short: **no shell** ever sees the text of your requests, the agent only recei
 - Writing is refused in `/`, your whole `~`, system folders and sensitive
   folders (`~/.ssh`, `~/.config`, `~/.gnupg`...).
 
+**MCP servers**
+- None is given to an agent unless you turn it on for the conversation, and only its reading tools: Aska's proxy hides the others and refuses a call to them.
+- The servers are started by the CLI, as when they are configured there; their environment goes through a private file (0600) removed after the request. A manifest or a CLI config writable by another user is ignored.
+- What a tool returns is sent to the agent's provider, like your documents.
+
 **Documents and links**
 - Read by Aska itself, never by a shell: a file must exist and be a regular file,
   and files in folders of secrets (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`...) are refused.
@@ -435,6 +468,7 @@ Linux and macOS: `~/.config/aska/config.json` (mode `600`). Windows: `%APPDATA%\
   "notifyPreview": true,
   "notifySound": true,
   "envPassthrough": [],
+  "mcpOnDemand": true,
   "language": "auto",
   "keybindings": { "history": "Ctrl+J", "togglePin": false },
   "commands": {
@@ -469,6 +503,7 @@ Linux and macOS: `~/.config/aska/config.json` (mode `600`). Windows: `%APPDATA%\
 | `history` | `Ctrl+H` |
 | `pickDir` | `Ctrl+O` |
 | `sources` | `Ctrl+D` |
+| `mcpMenu` | `Ctrl+I` |
 | `modelMenu` | `Ctrl+Shift+M` |
 | `copyAnswer` | `Ctrl+Shift+C` |
 | `rerun` | `Ctrl+R` |
@@ -478,6 +513,8 @@ Linux and macOS: `~/.config/aska/config.json` (mode `600`). Windows: `%APPDATA%\
 | `settings` | `Ctrl+,` |
 
 `Enter`, `Shift+Enter`, `Tab`, `Shift+Tab`, `Esc`, the arrows, `Del` and `Ctrl+1` to `Ctrl+9` are fixed (the settings list them). An invalid or conflicting shortcut is ignored and reported in the window and in `aska --help`; an action left with no valid shortcut keeps its defaults.
+
+`mcpOnDemand` (default `true`): Claude Code, Codex and Copilot only load the [MCP servers](#mcp-servers) turned on in the conversation; `false` lets them load their own as well.
 
 `language` picks the interface language (window, notifications, `aska --help`): `"auto"` (default) follows the system language (French for any `fr*` locale, English otherwise), `"en"` or `"fr"` forces one. Requests sent to the agents are not translated.
 

@@ -20,6 +20,7 @@ const { readSelection, quoteSelection, MAX_CHARS: MAX_SELECTION } = require('./s
 const { keyLabels, ACTIONS } = require('./keys');
 const { settingsView, validateSettings, mergeConfig } = require('./settings');
 const gnome = require('./gnome');
+const mcp = require('./mcp');
 const { LANGUAGES } = require('../i18n');
 const { wantsCliOutput, printCli } = require('../cli');
 const { t, getLanguage, uiStrings } = require('../i18n');
@@ -72,6 +73,11 @@ const extraModels = {}; // models typed in by hand, per agent
 // per agent; "" is its default model. Shown in the model picker.
 const resolvedModels = {};
 const discovered = {}; // models reported by each CLI: { cursor: { models, error } }
+// MCP servers found on the machine (Aska Link apps and the CLIs' own), see mcp.js.
+let mcpFound = { servers: [], errors: [], cliNames: {} };
+const mcpTools = new Map(); // server id -> its tool list, once read
+const MCP_PROXY = path.join(__dirname, 'mcp-proxy.js');
+const mcpRunsDir = () => path.join(P.stateDir, 'mcp-runs');
 
 // PATH extended with the usual CLI locations (see launch.js).
 const searchPath = () => extendedPath();
@@ -90,6 +96,103 @@ function launchAgent(agent, argv, opts, onEvent) {
     return { cancel() {}, done: Promise.resolve({ ok: false, reason: 'spawn-error', error: e.message, durationMs: 0, stderrTail: '' }) };
   }
   return runAgent({ ...opts, bin: cmd.command, argv: cmd.args, verbatim: cmd.verbatim, env: agentEnv(agent) }, onEvent);
+}
+
+// ---------- MCP servers given to the agents on demand (see mcp.js) ----------
+
+function refreshMcp() {
+  try {
+    mcpFound = mcp.discover({ env: process.env });
+  } catch (e) {
+    mcpFound = { servers: [], errors: [e.message], cliNames: {} };
+  }
+  mcpTools.clear();
+}
+
+const mcpServer = (id) => mcpFound.servers.find((s) => s.id === id) || null;
+
+/** How to start a server's real command: { command, args, verbatim, env, cwd } or { error }. */
+function serverLaunch(server) {
+  if (server.transport !== 'stdio') return { error: t('mcp.remote', { name: server.name }) };
+  const r = path.isAbsolute(server.command)
+    ? sec.resolveBinary([], { override: server.command })
+    : sec.resolveBinary([server.command], { envPath: searchPath() });
+  if (r.error) return { error: t('mcp.notFound', { name: server.name, command: server.command, error: r.error }) };
+  const l = resolveLaunch(r.path, { envPath: searchPath() });
+  if (l.error) return { error: t('mcp.notFound', { name: server.name, command: server.command, error: l.error }) };
+  let cmd;
+  try {
+    cmd = buildCommand(l, server.args);
+  } catch (e) {
+    return { error: t('mcp.notFound', { name: server.name, command: server.command, error: e.message }) };
+  }
+  return { command: cmd.command, args: cmd.args, verbatim: cmd.verbatim, env: server.env, cwd: server.cwd };
+}
+
+// Active servers of a conversation that still exist (a CLI config may have changed).
+const activeMcp = (conv) => mcp.sanitizeActive(conv.mcp).filter((id) => mcpServer(id));
+
+/**
+ * Servers of a request: those of the conversation, plus the ones named with "@" in
+ * the message (they stay on for the rest of the conversation). Each runs behind
+ * the proxy, which only shows the reading tools. Writes the files the CLI needs
+ * (private, removed after the request).
+ * Returns { args, used, unsupported, cleanup } or { error }.
+ */
+function prepareMcp(agent, conv, prompt) {
+  const mentioned = mcp.findMentions(prompt, mcpFound.servers.filter((s) => s.transport === 'stdio'));
+  conv.mcp = mcp.sanitizeActive([...activeMcp(conv), ...mentioned]);
+  const active = conv.mcp.map(mcpServer).filter((s) => s && s.transport === 'stdio');
+  const none = { args: [], used: [], unsupported: [], cleanup() {} };
+  if (!mcp.supports(agent.id)) return { ...none, unsupported: active.map((s) => s.name) };
+  if (!active.length && !cfg.mcpOnDemand) return none;
+  const dir = path.join(mcpRunsDir(), `${process.pid}-${runSeq + 1}-${require('crypto').randomBytes(4).toString('hex')}`);
+  const cleanup = () => {
+    try {
+      require('fs').rmSync(dir, { recursive: true, force: true });
+    } catch { /* already gone */ }
+  };
+  try {
+    sec.ensurePrivateDir(mcpRunsDir());
+    sec.ensurePrivateDir(dir);
+    const entries = [];
+    for (const s of active) {
+      const l = serverLaunch(s);
+      if (l.error) {
+        cleanup();
+        return { error: l.error };
+      }
+      const spec = path.join(dir, `${s.id}.json`);
+      // The server's environment (keys, often) stays in this private file, out of any command line.
+      sec.writePrivate(spec, JSON.stringify({ name: s.name, ...l }));
+      entries.push({ id: s.id, command: process.execPath, args: [MCP_PROXY, spec], env: { ELECTRON_RUN_AS_NODE: '1' } });
+    }
+    const r = mcp.cliArgs(agent.id, entries, {
+      cliNames: mcpFound.cliNames,
+      onDemand: cfg.mcpOnDemand,
+      files: { claude: path.join(dir, 'claude-mcp.json'), copilot: path.join(dir, 'copilot-mcp.json') },
+    });
+    for (const [file, text] of Object.entries(r.files)) sec.writePrivate(file, text);
+    return { args: r.args, used: active.map((s) => s.id), unsupported: [], cleanup };
+  } catch (e) {
+    cleanup();
+    return { error: t('mcp.prepareFailed', { error: e.message }) };
+  }
+}
+
+// Files left by requests of an Aska that stopped mid-run.
+function cleanMcpRuns() {
+  try {
+    require('fs').rmSync(mcpRunsDir(), { recursive: true, force: true });
+  } catch { /* nothing to clean */ }
+}
+
+function publicMcp(conv) {
+  return {
+    servers: mcpFound.servers.map(mcp.publicServer),
+    active: activeMcp(conv),
+    onDemand: cfg.mcpOnDemand,
+  };
 }
 
 // System languages, most preferred first (decides the language when "language" is "auto").
@@ -120,6 +223,7 @@ function loadEverything() {
     }
   }
   trust = new sec.TrustStore(P.trust);
+  refreshMcp();
   sec.ensurePrivateDir(P.workspace);
   if (!cwd) {
     const st = sec.readOwnedJson(P.state);
@@ -252,6 +356,7 @@ function publicTurn(t) {
     durationMs: t.durationMs || 0,
     sources: Number.isInteger(t.sources) ? t.sources : 0,
     attached: Array.isArray(t.attached) ? t.attached : [],
+    mcp: Array.isArray(t.mcp) ? t.mcp : [],
   };
 }
 
@@ -300,6 +405,7 @@ function publicState() {
     models: [...new Set([...(a.models || []), ...(extraModels[a.id] || [])])],
     // An agent that needs a model (Ollama): show the one that will really be used.
     model: modelFor(a) || defaultModel(a),
+    mcp: mcp.supports(a.id),
   }));
   return {
     lang: getLanguage(),
@@ -326,6 +432,7 @@ function publicState() {
     historyEnabled: cfg.savePrompts,
     pinned,
     unread,
+    mcp: publicMcp(tabs.active().conv),
   };
 }
 
@@ -832,20 +939,25 @@ function startRun(req, loaded = []) {
     }
     return commandLineExcess(cmd.command, cmd.args, { verbatim: cmd.verbatim, env });
   };
+  // MCP servers of the conversation (and the ones named with "@" in this message).
+  const mcpRun = prepareMcp(agent, conv, prompt);
+  if (mcpRun.error) return { error: mcpRun.error };
   let inv;
   try {
     inv = fitInvocation(
-      (maxChars) => buildInvocation(agent, mode, fullPrompt(maxChars), { model, resume, trusted: true }),
+      (maxChars) => buildInvocation(agent, mode, fullPrompt(maxChars), { model, resume, trusted: true, extra: mcpRun.args }),
       excess,
       HISTORY_CHARS
     );
   } catch (e) {
+    mcpRun.cleanup();
     return { error: e.message };
   }
 
   const thread = conv;
   const turn = { agent: agent.id, label: agent.label, model, mode, prompt, answer: '', status: 'running', ts: new Date().toISOString() };
   if (used.length) turn.sources = used.length;
+  if (mcpRun.used.length) turn.mcp = mcpRun.used;
   attachFresh(conv, turn, loaded);
   thread.turns.push(turn);
   thread.cwd = dir.path;
@@ -881,6 +993,7 @@ function startRun(req, loaded = []) {
   pushTabs();
 
   handleRun.done.then((res) => {
+    mcpRun.cleanup();
     tab.run = null;
     const ok = res.ok && !streamError;
     turn.status = ok ? 'ok' : res.reason === 'cancel' ? 'cancel' : 'error';
@@ -903,6 +1016,8 @@ function startRun(req, loaded = []) {
         denied: true, // the window offers to run the request again in a wider mode
         text: t('notices.denied', { count: denied.count, mode: MODES[mode].label, tools: denied.tools.join(', ') }),
       };
+    } else if (ok && mcpRun.unsupported.length) {
+      turn.notice = { kind: 'warn', text: t('mcp.unsupported', { agent: agent.label, names: mcpRun.unsupported.join(', ') }) };
     }
     // The CLI session only "covers" the thread if this turn succeeded.
     if (ok && sessionId && agent.resumeFlag) thread.sessions[agent.id] = { id: sessionId, cwd: dir.path, upTo: thread.turns.length, sources: docsHash };
@@ -917,6 +1032,7 @@ function startRun(req, loaded = []) {
       argv: inv.logArgv,
       conversation: thread.id,
       model: turn.model,
+      mcp: mcpRun.used.length ? mcpRun.used : undefined,
       prompt: cfg.savePrompts ? prompt : undefined,
       // What was sent along with the request (documents of the conversation).
       sources: used.length ? (cfg.savePrompts ? used.map((l) => (l.source.kind === 'url' ? l.source.url : l.source.path)) : used.length) : undefined,
@@ -951,7 +1067,7 @@ function startRun(req, loaded = []) {
     }
     if (turn.status !== 'cancel' && (!seen.visible || mini)) setUnread(unread + 1);
   });
-  return { ok: true, id };
+  return { ok: true, id, mcp: publicMcp(conv), mcpUsed: mcpRun.used };
 }
 
 // An agent's model list: those reported by its CLI (queried once, then on
@@ -1067,6 +1183,35 @@ function registerIpc() {
     syncCwd();
     saveState();
     return publicList();
+  });
+  // ----- MCP servers of the active tab's conversation -----
+  handle('aska:mcp-list', (req) => {
+    if (req && req.refresh === true) refreshMcp();
+    return { ...publicMcp(tabs.active().conv), errors: mcpFound.errors.slice(0, 5) };
+  });
+  handle('aska:mcp-set', (req) => {
+    const conv = tabs.active().conv;
+    const s = req && typeof req.id === 'string' ? mcpServer(req.id) : null;
+    if (!s) return { ...publicState(), error: t('mcp.unknown', { name: String(req && req.id).slice(0, 60) }) };
+    if (req.on === true && s.transport !== 'stdio') return { ...publicState(), error: t('mcp.remote', { name: s.name }) };
+    const rest = activeMcp(conv).filter((id) => id !== s.id);
+    if (req.on === true && rest.length >= mcp.MAX_ACTIVE) return { ...publicState(), error: t('mcp.tooMany', { max: mcp.MAX_ACTIVE }) };
+    conv.mcp = req.on === true ? [...rest, s.id] : rest;
+    store.save(conv); // only once the conversation has a first message
+    return publicState();
+  });
+  // Tools of a server, as the agent will see them: started once to ask it, then stopped.
+  handle('aska:mcp-tools', async (id) => {
+    const s = typeof id === 'string' ? mcpServer(id) : null;
+    if (!s) return { error: t('mcp.unknown', { name: String(id).slice(0, 60) }) };
+    if (mcpTools.has(s.id)) return mcpTools.get(s.id);
+    const l = serverLaunch(s);
+    if (l.error) return { error: l.error };
+    const env = { ...sec.setEnvVar(sec.buildEnv(process.env, [], cfg.envPassthrough), 'PATH', searchPath()), ...l.env };
+    const r = await mcp.listTools({ command: l.command, args: l.args, env, cwd: l.cwd || fsRealWorkspace(), verbatim: l.verbatim });
+    const out = r.error ? { error: t('mcp.toolsFailed', { name: s.name, error: r.error }) } : { tools: mcp.publicTools(r.tools) };
+    if (!r.error) mcpTools.set(s.id, out);
+    return out;
   });
   // ----- documents and links of the active tab's conversation -----
   const setSources = (conv, list) => {
@@ -1352,6 +1497,7 @@ if (process.platform === 'win32' && wants('--install-shortcuts')) {
       session.defaultSession.setSpellCheckerDictionaryDownloadURL('https://127.0.0.1/');
     } catch { /* not available on this system: nothing to download either */ }
 
+    cleanMcpRuns();
     loadEverything();
     registerIpc();
     // Agents that need a model (Ollama): list preloaded, to have a default one.

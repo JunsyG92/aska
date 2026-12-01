@@ -233,7 +233,7 @@ function resolveAgents(userAgents = {}) {
  * Builds argv (no shell). The prompt is either sent on stdin or passed as a
  * single argument; it is never interpreted by a shell.
  */
-function buildInvocation(agent, mode, prompt, { model, resume, trusted } = {}) {
+function buildInvocation(agent, mode, prompt, { model, resume, trusted, extra = [] } = {}) {
   const modeArgs = agent.modes[mode];
   if (!modeArgs) throw new Error(t('errors.modeNotOffered', { agent: agent.label, mode: MODES[mode]?.label || mode }));
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error(t('errors.emptyPrompt'));
@@ -250,6 +250,8 @@ function buildInvocation(agent, mode, prompt, { model, resume, trusted } = {}) {
   if (chosen && agent.modelFlag) argv.push(agent.modelFlag, chosen);
   if (resume && agent.resumeFlag) argv.push(agent.resumeFlag, resume);
   argv.push(...(agent.extraArgs || []));
+  // Set by Aska itself (MCP servers of the conversation), never from the config.
+  argv.push(...extra);
 
   let stdin = null;
   let logArgv;

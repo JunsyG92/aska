@@ -18,6 +18,7 @@
     { name: 'cd', arg: 'path' },
     { name: 'add', arg: 'source' },
     { name: 'sources' },
+    { name: 'mcp', arg: 'mcp' },
     { name: 'retry' },
     { name: 'copy' },
     { name: 'history' },
@@ -59,7 +60,8 @@
 
   /**
    * Suggestions while typing a command, for the palette above the field.
-   * ctx: { agents: [{ id, label }], modes: [{ id, label }], models: [string] }.
+   * ctx: { agents: [{ id, label }], modes: [{ id, label }], models: [string],
+   *        mcp: [{ id, label, on }] (MCP servers) }.
    * Each item: { line, name, desc, descParams, arg, done }. line: what the field
    * becomes; done: running it needs nothing more (otherwise it waits for an argument).
    * Returns null when the text is not a command being typed.
@@ -101,6 +103,7 @@
       cmd.arg === 'agent' ? agents.map((a) => ({ value: a.id, label: a.label }))
       : cmd.arg === 'mode' ? (ctx.modes || []).map((x) => ({ value: x.id, label: x.label }))
       : cmd.arg === 'model' ? [{ value: DEFAULT_MODEL, label: null }, ...(ctx.models || []).map((x) => ({ value: x, label: null }))]
+      : cmd.arg === 'mcp' ? (ctx.mcp || []).map((x) => ({ value: x.id, label: (x.on ? '● ' : '') + x.label }))
       : [];
     return values
       .filter((v) => starts(v.value, needle.trim()))
