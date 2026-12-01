@@ -2034,15 +2034,19 @@
     toSee: () => inboxSize,
     onSection: (s) => {
       tasksBox.hidden = s !== 'tasks';
-      $('bots-dash').hidden = s !== 'dashboard';
+      $('bots-dash').hidden = s === 'tasks';
     },
-    onChat: (id) => chatWith(id),
     onClose: () => showBots(false),
   });
   window.AskaDashboard.init($('bots-dash'), {
     api,
     t,
     bots: () => bots,
+    modeLabel: (m) => (modes[m] ? modes[m].label : m),
+    onChat: (id) => chatWith(id),
+    onSettings: (id) => showSettings(true, { bot: id }),
+    onSaved: (s) => { bots = s.bots; },
+    onGone: () => window.AskaBots.open('dashboard'),
     onTab: async (id) => {
       await showBots(false);
       activateTab(id);

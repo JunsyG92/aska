@@ -1,6 +1,8 @@
 'use strict';
-// Dashboard of the Bots mode: what the bots do, will do, and have done. Live:
-// read again when the main process says something changed, never polled.
+// Dashboard of the Bots mode: what the bots do, will do, and have done; the
+// same for one bot; and the schedules of all of them, edited as in the
+// settings. Live: read again when the main process says something changed,
+// never polled.
 // Built without innerHTML: the requests and answers shown are plain text.
 
 (function () {
@@ -14,6 +16,11 @@
   let root = null;
   let opts = {};
   let data = { running: [], upcoming: [], results: [] };
+  let page = 'dashboard'; // 'dashboard' | 'schedules' | 'bot:<id>'
+  let list = []; // the bots as the settings know them (schedules…)
+  const drafts = new Map(); // bot id -> { saved, schedules, error, message }, until saved or undone
+  let added = null; // bot without schedules to which one is being added
+  let live = null; // what is read again by itself: the rest keeps what is being typed
   let seq = 0;
   let due = null; // one read for changes that come together
   let clock = null;
@@ -88,11 +95,11 @@
     return s;
   }
 
-  function render() {
-    if (!root) return;
-    const focused = document.activeElement && root.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-    const scroll = root.scrollTop;
-    const running = data.running.map((x) => {
+  // ---------- what runs, comes up, is done: all of it, or of one bot ----------
+
+  function liveBlocks(bot) {
+    const of = (xs) => (bot ? xs.filter((x) => x.bot === bot || (x.bots || []).includes(bot)) : xs);
+    const running = of(data.running).map((x) => {
       const time = el('span', 'bd-time', elapsed(x.since));
       time.dataset.since = x.since;
       return row(x, {
@@ -102,8 +109,8 @@
         stop: () => (x.kind === 'tab' ? opts.api.cancel(x.id) : x.kind === 'task' ? opts.api.cancelTask(x.id, x.n) : opts.api.cancelSchedule(x.id)),
       });
     });
-    const next = data.upcoming.map((x) => row(x, { key: `next/${x.bot}/${x.id}`, time: el('span', 'bd-time', moment(x.at)) }));
-    const done = data.results.map((x) =>
+    const next = of(data.upcoming).map((x) => row(x, { key: `next/${x.bot}/${x.id}`, time: el('span', 'bd-time', moment(x.at)) }));
+    const done = of(data.results).map((x) =>
       row(x, {
         key: `${x.kind}/${x.id}`,
         time: el('span', 'bd-time', moment(x.at)),
@@ -111,19 +118,167 @@
         open: () => (x.kind === 'task' ? opts.onTask(x.id) : opts.onConversation(x.id)),
       })
     );
-    const parts = [];
-    if (error) parts.push(el('div', 'set-error', error));
-    parts.push(
-      block(t('dashboard.running'), running, t('dashboard.noneRunning')),
+    return [
+      ...(error ? [el('div', 'set-error', error)] : []),
+      block(t('dashboard.running'), running, t(bot ? 'dashboard.notRunning' : 'dashboard.noneRunning')),
       block(t('dashboard.upcoming'), next, t('dashboard.noneUpcoming'), next.length ? t('dashboard.upcomingHint') : ''),
-      block(t('dashboard.results'), done, t('dashboard.noneResults'))
-    );
-    root.replaceChildren(...parts);
+      block(t('dashboard.results'), done, t('dashboard.noneResults')),
+    ];
+  }
+
+  function renderLive() {
+    if (!live || !live.isConnected) return;
+    const focused = live.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+    const scroll = root.scrollTop;
+    live.replaceChildren(...liveBlocks(page.startsWith('bot:') ? page.slice(4) : null));
     root.scrollTop = scroll;
-    const again = focused ? [...root.querySelectorAll('[data-key]')].find((n) => n.dataset.key === focused) : null;
+    const again = focused ? [...live.querySelectorAll('[data-key]')].find((n) => n.dataset.key === focused) : null;
     if (again) again.focus({ preventScroll: true });
     clearInterval(clock);
-    clock = running.length ? setInterval(tick, 1000) : null;
+    clock = live.querySelector('[data-since]') ? setInterval(tick, 1000) : null;
+  }
+
+  // ---------- schedules: the form of the settings, saved bot by bot ----------
+
+  const isDirty = (d) => JSON.stringify(d.schedules) !== d.saved;
+  function draftOf(b) {
+    const now = window.AskaSettings.botSchedules(b);
+    const d = drafts.get(b.id);
+    if (d && isDirty(d)) return d;
+    const fresh = { saved: JSON.stringify(now), schedules: now, error: '', message: (d && d.message) || { text: '', kind: '' } };
+    drafts.set(b.id, fresh);
+    return fresh;
+  }
+
+  function schedulesOf(b) {
+    const holder = el('div', 'bd-schedules');
+    holder.dataset.bot = b.id;
+    let bot = b;
+    const draw = () => {
+      const active = holder.contains(document.activeElement) ? document.activeElement : null;
+      const key = active && (active.dataset.focusKey || (active.dataset.action && `action:${active.dataset.action}`));
+      const d = draftOf(bot);
+      const say = el('span', 'set-message', d.message.text);
+      say.dataset.kind = d.message.kind;
+      say.setAttribute('role', 'status');
+      const setMessage = (text, kind = '') => {
+        d.message = { text, kind };
+        say.textContent = text;
+        say.dataset.kind = kind;
+      };
+      const box = window.AskaSettings.schedulesBox(bot, d, { api: opts.api, root: holder, render: draw, setMessage });
+      const bar = el('div', 'set-inline wrap bd-save');
+      const save = el('button', 'set-btn small primary', t('settings.save'));
+      const undo = el('button', 'set-btn small', t('dashboard.undo'));
+      for (const x of [save, undo]) x.type = 'button';
+      save.dataset.action = 'schedules-save';
+      undo.dataset.action = 'schedules-undo';
+      const sync = () => {
+        save.disabled = !isDirty(d);
+        undo.hidden = !isDirty(d);
+      };
+      save.addEventListener('click', async () => {
+        save.disabled = true;
+        const r = await opts.api.saveBot(bot.id, { schedules: d.schedules });
+        if (r.errors) {
+          d.error = Object.values(r.errors)[0];
+          return draw();
+        }
+        list = r.bots;
+        drafts.delete(bot.id);
+        bot = list.find((x) => x.id === bot.id && x.enabled !== false) || bot;
+        draftOf(bot).message = { text: t('dashboard.saved'), kind: 'ok' };
+        opts.onSaved(r.state);
+        draw();
+        load();
+      });
+      undo.addEventListener('click', () => {
+        drafts.delete(bot.id);
+        draw();
+      });
+      holder.oninput = sync;
+      holder.onchange = sync;
+      sync();
+      bar.append(save, undo, say);
+      holder.replaceChildren(box, ...(d.error ? [el('div', 'set-error', d.error)] : []), bar);
+      const again = key && (key.startsWith('action:') ? holder.querySelector(`[data-action="${key.slice(7)}"]`) : holder.querySelector(`[data-focus-key="${key}"]`));
+      if (again) again.focus({ preventScroll: true });
+    };
+    draw();
+    return holder;
+  }
+
+  function schedulesPage() {
+    const on = list.filter((b) => b.enabled !== false);
+    const shown = on.filter((b) => (b.schedules || []).length || b.id === added || (drafts.has(b.id) && isDirty(drafts.get(b.id))));
+    const parts = [el('h3', 'set-title', t('settings.bots.schedules')), el('p', 'set-hint', t('settings.bots.schedulesHint'))];
+    for (const b of shown) {
+      const s = el('section', 'bd-block');
+      const head = el('div', 'bd-head');
+      head.append(avatar({ bot: b.id, label: b.label }), el('b', 'bd-who', b.label));
+      s.append(head, schedulesOf(b));
+      parts.push(s);
+    }
+    const rest = on.filter((b) => !shown.includes(b));
+    if (rest.length) {
+      const pick = el('select', 'set-select');
+      pick.dataset.focusKey = 'schedule-bot';
+      pick.setAttribute('aria-label', t('dashboard.addFor'));
+      const none = el('option', null, t('dashboard.addFor'));
+      none.value = '';
+      pick.append(none);
+      for (const b of rest) {
+        const o = el('option', null, b.label);
+        o.value = b.id;
+        pick.append(o);
+      }
+      pick.addEventListener('change', () => {
+        added = pick.value || null;
+        render();
+        const add = added && root.querySelector(`.bd-schedules[data-bot="${added}"] [data-action="schedule-add"]`);
+        if (add) add.click();
+      });
+      parts.push(pick);
+    }
+    return parts;
+  }
+
+  // ---------- one bot ----------
+
+  function botPage(id) {
+    const b = list.find((x) => x.id === id && x.enabled !== false);
+    if (!b) return null;
+    const head = el('div', 'bd-head');
+    const title = el('div', 'bd-bot');
+    title.append(el('h3', 'bd-name', b.label), el('div', 'bd-facts', [`@${b.id}`, b.runsOn, opts.modeLabel(b.maxMode), b.description].filter(Boolean).join(' · ')));
+    if (b.fallbackFor) title.append(el('div', 'set-hint', t('settings.bots.fallback', { agent: b.fallbackFor, current: b.runsOn })));
+    const btn = (text, action, onClick) => {
+      const x = el('button', 'set-btn small', text);
+      x.type = 'button';
+      x.dataset.action = action;
+      x.addEventListener('click', onClick);
+      return x;
+    };
+    head.append(avatar({ bot: b.id, label: b.label }), title, btn(t('dashboard.chat'), 'bot-chat', () => opts.onChat(b.id)), btn(t('dashboard.settings'), 'bot-settings', () => opts.onSettings(b.id)));
+    live = el('div', 'bd-live');
+    const s = el('section', 'bd-block');
+    s.append(el('h3', 'set-title', t('settings.bots.schedules')), el('p', 'set-hint', t('settings.bots.schedulesHint')), schedulesOf(b));
+    return [head, live, s];
+  }
+
+  function render() {
+    if (!root) return;
+    live = null;
+    clearInterval(clock);
+    let parts = page === 'schedules' ? schedulesPage() : page.startsWith('bot:') ? botPage(page.slice(4)) : null;
+    if (!parts) {
+      // The dashboard; also when the bot shown is gone, or turned off.
+      if (page !== 'dashboard') return opts.onGone();
+      live = el('div', 'bd-live');
+      parts = [live];
+    }
+    root.replaceChildren(...parts);
+    renderLive();
   }
 
   // The time of what runs: only its text changes.
@@ -137,7 +292,7 @@
     const r = await opts.api.botsOverview();
     if (mine !== seq || !r) return; // a newer read
     data = r;
-    render();
+    renderLive();
   }
 
   function init(rootEl, o) {
@@ -145,9 +300,18 @@
     opts = o;
   }
 
-  async function open() {
+  async function open(p = 'dashboard') {
     error = '';
-    await load();
+    added = null;
+    if (page !== p) root.scrollTop = 0;
+    page = p;
+    for (const [id, d] of drafts) if (!isDirty(d)) drafts.delete(id); // read again
+    const mine = ++seq;
+    const [overview, known] = await Promise.all([opts.api.botsOverview(), p === 'dashboard' ? null : opts.api.listBots()]);
+    if (mine !== seq || page !== p) return; // another page since
+    data = overview;
+    if (known) list = known.bots;
+    render();
     if (!root.hidden) root.focus({ preventScroll: true });
   }
 

@@ -848,7 +848,9 @@
 
   // Suggested first requests: one per line, three at most.
   // Requests sent at a set time: when, what, and a try. Written by "Save".
-  function schedulesBox(b, d) {
+  // ctx: where it is shown, the settings by default (the Bots mode shows it too).
+  function schedulesBox(b, d, ctx = { api: opts.api, root, render, setMessage }) {
+    const { render, setMessage } = ctx;
     const box = el('div', 'set-stack set-schedules');
     const btn = (text, onClick, action) => {
       const x = el('button', 'set-btn small', text);
@@ -913,7 +915,7 @@
       const folder = textInput(s.cwd || '', (v) => { s.cwd = v; sync(); }, { focusKey: `schedule-cwd-${i}`, placeholder: t('settings.bots.scheduleFolder') });
       folder.setAttribute('aria-label', t('settings.bots.scheduleFolder'));
       const run = btn(t('settings.bots.scheduleRun'), async () => {
-        const r = await opts.api.runSchedule(b.id, s.id);
+        const r = await ctx.api.runSchedule(b.id, s.id);
         setMessage(r.error || t('settings.bots.scheduleStarted'), r.error ? 'err' : 'ok');
       }, 'schedule-run');
       // What is saved is what runs: changes first.
@@ -939,7 +941,7 @@
     const add = btn(t('settings.bots.scheduleAdd'), () => {
       d.schedules.push({ id: '', when: 'weekdays 09:00', prompt: '', cwd: '', enabled: true });
       render();
-      const f = root.querySelector(`[data-focus-key="schedule-prompt-${d.schedules.length - 1}"]`);
+      const f = ctx.root.querySelector(`[data-focus-key="schedule-prompt-${d.schedules.length - 1}"]`);
       if (f) f.focus();
     }, 'schedule-add');
     add.disabled = d.schedules.length >= 10;
@@ -1332,6 +1334,10 @@
     message = { text: '', kind: '' };
     page = 'general';
     if (openWith && typeof openWith.proposal === 'string') await loadProposal(openWith.proposal);
+    if (openWith && botList().some((b) => b.id === openWith.bot)) {
+      page = 'bots';
+      botSel = openWith.bot;
+    }
     render();
     const first = root.querySelector('.set-body select, .set-body input, .set-body button');
     if (first) first.focus();
@@ -1375,5 +1381,5 @@
     return true;
   }
 
-  window.AskaSettings = { init, open, requestClose, isDirty, isCapturing: () => !!capture };
+  window.AskaSettings = { init, open, requestClose, isDirty, schedulesBox, botSchedules: (b) => botFields(b).schedules, isCapturing: () => !!capture };
 })();

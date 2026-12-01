@@ -13,7 +13,7 @@
 
   let nav = null;
   let opts = {};
-  let section = 'dashboard'; // 'dashboard' | 'tasks'
+  let section = 'dashboard'; // 'dashboard' | 'tasks' | 'schedules' | 'bot:<id>'
   let running = []; // what runs now: [{ kind, id, n?, bot, label, text, since }]
 
   const t = (k, p) => opts.t(k, p);
@@ -31,12 +31,11 @@
 
   function botEntry(b) {
     const busy = running.some((r) => r.bot === b.id);
-    const e = entry(b.label, { key: `bot:${b.id}`, onClick: () => opts.onChat(b.id) });
+    const e = entry(b.label, { key: `bot:${b.id}`, current: section === `bot:${b.id}`, onClick: () => open(`bot:${b.id}`) });
     const img = el('img', 'bm-av');
     img.alt = '';
     img.src = b.image || window.AskaAvatar.avatarDataUrl(b.label, { ...b.avatar, color: b.color });
     e.prepend(img);
-    e.title = t('botsMode.openChat', { bot: b.label });
     if (busy) {
       const dot = el('span', 'bm-dot');
       dot.setAttribute('role', 'img');
@@ -54,6 +53,7 @@
     list.append(
       entry(t('botsMode.dashboard'), { key: 'dashboard', count: opts.toSee(), current: section === 'dashboard', onClick: () => open('dashboard') }),
       entry(t('botsMode.tasks'), { key: 'tasks', count: tasks, current: section === 'tasks', onClick: () => open('tasks') }),
+      entry(t('settings.bots.schedules'), { key: 'schedules', current: section === 'schedules', onClick: () => open('schedules') }),
       entry(t('botsMode.newTask'), { key: 'new-task', onClick: () => { open('tasks').then(() => window.AskaTasks.create()); } })
     );
     const title = el('div', 'bm-title', t('botsMode.bots'));
@@ -77,7 +77,7 @@
     opts.onSection(section);
     render();
     if (section === 'tasks') await window.AskaTasks.open();
-    else await window.AskaDashboard.open();
+    else await window.AskaDashboard.open(section);
   }
 
   /** What runs now changed (aska:bots). */

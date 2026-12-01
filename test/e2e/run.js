@@ -1693,9 +1693,10 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     });
     await page.waitForSelector('#bots-view', { state: 'hidden' });
     assert.equal(await page.isVisible('#input'), true);
-    // A bot of the panel: in the chat, in a tab of its own (the draft is kept).
+    // A bot of the panel, then in the chat, in a tab of its own (the draft is kept).
     await page.keyboard.press('Control+Shift+T');
     await page.click('.bm-entry[data-key="bot:projet"]');
+    await page.click('[data-action="bot-chat"]');
     await page.waitForSelector('#bots-view', { state: 'hidden' });
     await page.waitForFunction(() => document.getElementById('bot-name').textContent === 'Projet');
     assert.equal(await page.locator('.tab').count(), botsModeTabs + 1);
@@ -1757,6 +1758,62 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     await page.waitForFunction(() => window.aska.listSchedules().then((l) => !l.length));
     await page.keyboard.press('Control+w');
     await page.waitForTimeout(300);
+
+    // ---------- one bot, and the schedules of all, edited as in the settings ----------
+    const projSchedules = () => JSON.parse(fs.readFileSync(path.join(projBot, 'bot.json'), 'utf8')).schedules;
+    await page.keyboard.press('Control+Shift+T');
+    await page.click('.bm-entry[data-key="bot:projet"]');
+    await page.waitForSelector('.bd-schedules[data-bot="projet"]');
+    assert.equal(await page.textContent('.bd-name'), 'Projet');
+    assert.match(await page.textContent('.bd-live'), /Rappelle-moi de faire une pause/, 'its results');
+    assert.equal(await page.isDisabled('[data-action="schedules-save"]'), true);
+    await page.click('#bots-dash [data-action="schedule-add"]');
+    await page.click('[data-action="schedules-save"]');
+    await page.waitForSelector('.bd-schedules .set-error');
+    assert.match(await page.textContent('.bd-schedules .set-error'), /une demande de 1 à 4000 caractères/);
+    assert.equal(projSchedules(), undefined, 'nothing written');
+    await page.fill('#bots-dash [data-focus-key="schedule-prompt-0"]', 'Point du matin');
+    // Something changes meanwhile: what is being typed stays, with the focus.
+    await page.evaluate(() => window.aska.remember('trad', 'x'));
+    await page.evaluate(() => window.aska.saveBot('trad', { memory: '' }));
+    await page.waitForTimeout(500);
+    assert.equal(await page.inputValue('#bots-dash [data-focus-key="schedule-prompt-0"]'), 'Point du matin');
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.focusKey), 'schedule-prompt-0');
+    // Another section and back: still there.
+    await page.click('.bm-entry[data-key="dashboard"]');
+    await page.waitForSelector('.bd-block');
+    await page.click('.bm-entry[data-key="schedules"]');
+    await page.waitForSelector('.bd-schedules[data-bot="projet"]');
+    assert.equal(await page.inputValue('.bd-schedules[data-bot="projet"] [data-focus-key="schedule-prompt-0"]'), 'Point du matin');
+    await page.click('.bd-schedules[data-bot="projet"] [data-action="schedules-save"]');
+    await page.waitForFunction(() => /Programmations enregistrées/.test(document.querySelector('.bd-schedules[data-bot="projet"] .set-message').textContent));
+    assert.deepEqual(projSchedules(), [{ id: 'point-du-matin', when: 'weekdays 09:00', prompt: 'Point du matin' }]);
+    await shot('30-bot-schedules-light');
+    // Seen in the settings, changed there, seen here.
+    await page.click('.bm-entry[data-key="bot:projet"]');
+    await page.click('[data-action="bot-settings"]');
+    await page.waitForSelector('#settings:not([hidden]) .set-bot.active[data-bot="projet"]');
+    assert.equal(await page.inputValue('#settings [data-focus-key="schedule-prompt-0"]'), 'Point du matin');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#settings', { state: 'hidden' });
+    assert.ok((await page.evaluate(() => window.aska.saveBot('projet', { schedules: [{ id: 'point-du-matin', when: 'daily 08:00', prompt: 'Point de huit heures', enabled: true }] }))).bots);
+    await page.keyboard.press('Control+Shift+T');
+    await page.waitForFunction(() => document.querySelector('.bd-schedules[data-bot="projet"] textarea')?.value === 'Point de huit heures');
+    await shot('30-bot-page-light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForTimeout(200);
+    await shot('30-bot-page-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    // Turned off while shown: back to the dashboard when opened again.
+    assert.ok((await page.evaluate(() => window.aska.saveBot('projet', { enabled: false }))).bots);
+    await page.keyboard.press('Control+Shift+T');
+    await page.waitForSelector('#bots-view', { state: 'hidden' });
+    await page.keyboard.press('Control+Shift+T');
+    await page.waitForSelector('.bm-entry[data-key="dashboard"][aria-current="page"]');
+    assert.equal(await page.locator('.bm-entry[data-key="bot:projet"]').count(), 0);
+    await page.evaluate(() => window.aska.saveBot('projet', { enabled: true, schedules: [] }));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#bots-view', { state: 'hidden' });
 
     // ---------- Tasks view: new task, plan to review, live board, actions ----------
     await send('/tache');
