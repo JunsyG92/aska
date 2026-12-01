@@ -1046,6 +1046,7 @@ function startRun(req, loaded = []) {
 
   handleRun.done.then((res) => {
     tab.run = null;
+    refreshTray(); // and the count of the bots at work
     if (taskEngine) taskEngine.pump(); // a place for a waiting subtask
     const ok = res.ok && !streamError;
     turn.status = ok ? 'ok' : res.reason === 'cancel' ? 'cancel' : 'error';
