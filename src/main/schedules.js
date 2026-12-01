@@ -289,7 +289,7 @@ class Scheduler {
     } catch {
       return;
     }
-    this.running.set(key, { handle, botId: bot.id, label: bot.label });
+    this.running.set(key, { handle, botId: bot.id, label: bot.label, prompt: schedule.prompt, at: this.now() });
     const end = () => this.running.delete(key);
     handle.done.then(end, end);
   }
