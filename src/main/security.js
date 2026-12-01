@@ -15,6 +15,55 @@ const POSIX = process.platform !== 'win32';
 const norm = (p) => (POSIX ? p : p.toLowerCase());
 const within = (child, parent) => norm(child) === norm(parent) || norm(child).startsWith(norm(parent).replace(/[\\/]+$/, '') + path.sep);
 
+/**
+ * The names of an existing path: as the system writes it first (Windows: short
+ * names and prefixes expanded; macOS: true case), then as resolved.
+ */
+function trueNames(p) {
+  const names = [fs.realpathSync(p)];
+  try {
+    const native = fs.realpathSync.native(p);
+    if (!names.includes(native)) names.unshift(native);
+  } catch { /* some drives have no native name: the resolved one is checked */ }
+  return names;
+}
+
+// The same folder on disk, whatever its name (network share of this machine, drive letter…).
+function sameFolder(a, id) {
+  try {
+    const s = fs.statSync(a, { bigint: true });
+    return s.ino !== 0n && s.ino === id.ino && s.dev === id.dev;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Path of an existing file or folder inside dir ("" for dir itself), or null if
+ * it is elsewhere. By its names first, then by the identity of its parent
+ * folders on disk: no other name of the same folder gets around the check.
+ */
+function relativeIn(p, dir) {
+  const names = trueNames(p);
+  let dirNames;
+  let id;
+  try {
+    dirNames = trueNames(dir);
+    id = fs.statSync(dir, { bigint: true });
+  } catch {
+    dirNames = [dir];
+  }
+  for (const n of names) for (const d of dirNames) if (within(n, d)) return path.relative(d, n);
+  if (!id) return null;
+  for (const n of names) {
+    for (let up = n; ; up = path.dirname(up)) {
+      if (sameFolder(up, id)) return path.relative(up, n);
+      if (path.dirname(up) === up) break;
+    }
+  }
+  return null;
+}
+
 /** A file/folder is "safe" if it belongs to root or to the user and is not writable by others. */
 function checkOwnedNotWritable(p, { allowSticky = false } = {}) {
   if (!POSIX) return null;
@@ -151,21 +200,24 @@ function checkWorkdir(dir, mode, home = os.homedir(), ownDirs = []) {
     return { error: t('security.folderNotFound', { dir }) };
   }
   if (mode !== 'read' && !ownDirs.some((d) => norm(d) === norm(real))) {
-    const realHome = (() => { try { return fs.realpathSync(home); } catch { return home; } })();
-    if (path.parse(real).root === real) return { error: t('security.rootRefused') };
-    if (norm(real) === norm(realHome)) {
-      return { error: t('security.homeRefused') };
-    }
-    const inHome = within(real, realHome);
-    const system = POSIX ? posixSystemDirs() : windowsSystemDirs();
-    if (!inHome && system.some((d) => within(real, d))) {
+    if (trueNames(real).some((n) => path.parse(n).root === n)) return { error: t('security.rootRefused') };
+    const rel = relativeIn(real, home);
+    if (rel === '') return { error: t('security.homeRefused') };
+    const inHome = rel !== null;
+    // POSIX: by name only, the links among them not followed (macOS: /var leads to
+    // /private/var, which also holds the temporary folders).
+    const names = trueNames(real);
+    const system = POSIX
+      ? posixSystemDirs().some((d) => names.some((n) => within(n, d)))
+      : windowsSystemDirs().some((d) => relativeIn(real, d) !== null);
+    if (!inHome && system) {
       return { error: t('security.systemRefused', { path: real }) };
     }
-    const first = inHome ? path.relative(realHome, real).split(path.sep)[0] : '';
+    const first = inHome ? rel.split(path.sep)[0] : '';
     // .aska: the bots' settings and personalities (a bot must not rewrite its own maxMode).
     // ~/Library (macOS): keychains, preferences and the data of every app.
     if (inHome && /^(\.(ssh|gnupg|config|local|aws|azure|kube|docker|aska)|appdata|library)$/i.test(first)) {
-      return { error: t('security.sensitiveRefused', { path: `~${path.sep}${path.relative(realHome, real)}` }) };
+      return { error: t('security.sensitiveRefused', { path: `~${path.sep}${rel}` }) };
     }
   }
   return { path: real };
@@ -356,5 +408,5 @@ function readRecentPrompts(file, limit = 50) {
 
 module.exports = {
   resolveBinary, buildEnv, checkWorkdir, readOwnedJson, readOwnedText, readOwnedFile, writePrivate, ensurePrivateDir, aclWritableByOthers,
-  TrustStore, appendAudit, readRecentPrompts, BASE_ENV, setEnvVar, within, posixSystemDirs,
+  TrustStore, appendAudit, readRecentPrompts, BASE_ENV, setEnvVar, within, trueNames, relativeIn, posixSystemDirs,
 };

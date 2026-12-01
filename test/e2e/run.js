@@ -240,19 +240,40 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     const threadH = await page.evaluate(() => document.querySelector('#thread').getBoundingClientRect().height);
     assert.ok(threadH > grown.height * 0.55, `thread height ${threadH} in ${grown.height}`);
     await shot('2b-wide-light');
-    // Reduced by hand: back to the normal size, where the window was (bottom edge fixed).
+    // Reduced by hand: back to the normal size, where the window was (bottom edge fixed),
+    // through intermediate sizes (the window animates).
+    const samples = async (ms) => {
+      const out = [];
+      for (const end = Date.now() + ms; Date.now() < end;) out.push(await bounds());
+      return out;
+    };
     await page.click('#wide-btn');
-    await page.waitForTimeout(500);
+    const shrinking = await samples(450);
+    await page.waitForTimeout(200);
     const reduced = await bounds();
+    // Animated: at least one frame differs from both the start and the end (on a small
+    // screen the width may not change, only the height and the position).
+    const same = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+    const between = (list, a, b) => list.some((x) => !same(x, a) && !same(x, b));
+    const trace = (list) => list.map((b) => `${b.width}x${b.height}@${b.x},${b.y}`).join(' ');
+    assert.ok(between(shrinking, grown, reduced), `animated: ${trace(shrinking)}`);
     assert.equal(reduced.width, idle.width, 'normal size again');
     assert.equal(reduced.x, idle.x);
     const top = await app.evaluate(({ BrowserWindow, screen }) => screen.getDisplayMatching(BrowserWindow.getAllWindows()[0].getBounds()).workArea.y);
-    if (reduced.y > top) assert.equal(reduced.y + reduced.height, idle.y + idle.height, 'the bottom edge (the input) must not move');
+    // Unless the thread had pushed the window up to the top of a small screen (CI, macOS):
+    // its bottom edge then moved down, already before the large view.
+    if (idle.y + idle.height - reduced.height > top) assert.equal(reduced.y + reduced.height, idle.y + idle.height, 'the bottom edge (the input) must not move');
+    else {
+      const wa = await app.evaluate(({ BrowserWindow, screen }) => screen.getDisplayMatching(BrowserWindow.getAllWindows()[0].getBounds()).workArea);
+      assert.ok(reduced.y >= top && reduced.y + reduced.height <= wa.y + wa.height, `on screen: ${JSON.stringify(reduced)}`);
+    }
     assert.ok(reduced.height > 300, `height with answer ${reduced.height}`);
-    // And back with the shortcut.
+    // And back with the shortcut, animated too.
     await page.keyboard.press('Control+e');
-    await page.waitForTimeout(500);
+    const growing = await samples(450);
+    await page.waitForTimeout(200);
     assert.deepEqual(await bounds(), grown);
+    assert.ok(between(growing, reduced, grown), `animated: ${trace(growing)}`);
 
     // 2nd message: same thread, and Claude resumes its session instead of starting over.
     await send('And the preload file?');
@@ -1673,10 +1694,21 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     assert.ok(docCall.stdin.endsWith('Request from the user:\nWhen do we launch?'));
     assert.ok(!docCall.args.includes('--resume'));
     assert.match(await page.locator('.turn .meta').last().textContent(), / · 1 document · /);
+    // Sent: the document leaves the field and shows under the message, in the thread.
+    assert.equal(await page.isHidden('#attach'), true, 'nothing left above the field');
+    assert.deepEqual(await page.locator('.turn').last().locator('.q-doc').allTextContents(), ['brief.md']);
+    await shot('12-attached-light');
     // The resumed session already has them: they are not sent twice.
     await send('And who decides?');
     await settled('running');
     await settled('done');
+    assert.equal(await page.locator('.turn').last().locator('.q-doc').count(), 0, 'only with the message it was sent with');
+    assert.equal(await page.isHidden('#attach'), true);
+    // Saved with the message.
+    const savedConv = fs.readdirSync(P.conversations).map((f) => JSON.parse(fs.readFileSync(path.join(P.conversations, f), 'utf8')))
+      .find((c) => c.turns.some((t) => t.prompt === 'When do we launch?'));
+    assert.deepEqual(savedConv.turns.find((t) => t.prompt === 'When do we launch?').attached.map((x) => x.kind), ['file']);
+    assert.equal(savedConv.sources[0].sent, true);
     docCall = calls().at(-1);
     assert.ok(docCall.args.includes('--resume'));
     assert.equal(docCall.stdin, 'And who decides?');
