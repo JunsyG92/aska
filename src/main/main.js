@@ -1642,7 +1642,7 @@ function registerIpc() {
     if (!agent || !agent.binPath) return { error: t('errors.unknownAgent') };
     let inv;
     try {
-      inv = buildInvocation(agent, 'read', compactPrompt(before, getLanguage()), { model: modelOf(agent, bot), trusted: true });
+      inv = buildInvocation(agent, 'read', compactPrompt(before, getLanguage(), bot.topics.map((tp) => tp.name)), { model: modelOf(agent, bot), trusted: true });
     } catch (e) {
       return { error: e.message };
     }
@@ -1662,7 +1662,7 @@ function registerIpc() {
     if (res.reason === 'cancel') return { cancelled: true };
     if (!res.ok && !answer.trim()) return { error: t('bots.draft.failed', { agent: agent.label, error: res.error || (res.stderrTail || '').slice(-300) || res.reason }) };
     const c = parseCompact(answer, before);
-    return c.error ? { error: c.error } : { memory: c.memory, before: before.length, after: c.memory.length, agent: agent.label };
+    return c.error ? { error: c.error } : { memory: c.memory, notes: c.notes, before: before.length, after: c.memory.length, agent: agent.label };
   });
   // A robot drawn by the bot's agent, read-only in Aska's empty folder, without
   // its personality. Kept here, cleaned, until the user takes it: nothing is
@@ -1720,7 +1720,7 @@ function registerIpc() {
     reloadBots();
     return { bots: botsList(), state: publicState() };
   };
-  handle('aska:bot-memory-replace', (req) => memoryChange(req && req.botId, (dir) => (typeof req.memory === 'string' ? replaceMemory(dir, req.memory) : { error: t('bots.memory.invalid') })));
+  handle('aska:bot-memory-replace', (req) => memoryChange(req && req.botId, (dir) => (typeof req.memory === 'string' ? replaceMemory(dir, req.memory, req.notes) : { error: t('bots.memory.invalid') })));
   handle('aska:bot-memory-undo', (botId) => memoryChange(botId, undoMemory));
   // Deleted for good is too much for a slip: the folder goes to the trash when the system has one.
   handle('aska:bot-delete', async (id) => {

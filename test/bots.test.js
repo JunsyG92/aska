@@ -1143,7 +1143,7 @@ test('memory: compact, the proposal checked; replace keeps the previous one; und
   assert.match(prompt, /French if unsure/);
   // The answer: dated entries only, shorter than before.
   const good = JSON.stringify({ memory: '- 2026-11-21 : Réponds en anglais, sans commentaire\r\n- 2026-11-27 : Tutoie-moi\n' });
-  assert.deepEqual(parseCompact(`Voici :\n${good}`, before), { memory: '- 2026-11-21 : Réponds en anglais, sans commentaire\n- 2026-11-27 : Tutoie-moi' });
+  assert.deepEqual(parseCompact(`Voici :\n${good}`, before), { memory: '- 2026-11-21 : Réponds en anglais, sans commentaire\n- 2026-11-27 : Tutoie-moi', notes: [] });
   assert.match(parseCompact('pas de JSON', before).error, /could not be read/);
   assert.match(parseCompact(JSON.stringify({ memory: 'Réponds en anglais.' }), before).error, /one dated entry per line/);
   assert.match(parseCompact(JSON.stringify({ memory: before + '\n- 2026-11-27 : encore' }), before).error, /not shorter/);
@@ -1262,4 +1262,62 @@ test('fallbackAgent: takes over a missing agent, without commands nor auto; the 
   // A copy in a task cannot get back what the fallback does not have.
   const { temp } = checkTempBot({ copyOf: 'dev', maxMode: 'auto', allow: ['git push'] }, 1, { bots: r.bots, agents: withBins(['codex']), allowAutoMode: true });
   assert.deepEqual([temp.agent, temp.maxMode, temp.allow, temp.model], ['codex', 'edit', [], undefined]);
+});
+
+test('memory: compact may move entries to memory/; undo takes them back, except a note edited since', () => {
+  const { compactPrompt, parseCompact, replaceMemory, undoMemory } = require('../src/main/bots');
+  const before = ['- 2026-11-20 : QA se déploie le mardi', '- 2026-11-21 : QA utilise la branche qa', '- 2026-11-27 : Tutoie-moi'].join('\n');
+  const prompt = compactPrompt(before, 'fr', ['deploy-qa']);
+  assert.match(prompt, /already has[^\n]*: deploy-qa\./);
+  assert.match(prompt, /<memory>\n- 2026-11-20[\s\S]*\n<\/memory>$/);
+  const kept = '- 2026-11-27 : Tutoie-moi';
+  const qa = before.split('\n').slice(0, 2).join('\n');
+  const parse = (notes, memory = kept) => parseCompact(JSON.stringify({ memory, notes }), before);
+  assert.deepEqual(parse([{ name: 'qa', entries: qa }]), { memory: kept, notes: [{ name: 'qa', entries: qa }] });
+  assert.deepEqual(parse([{ name: 'qa', entries: before }], ''), { memory: '', notes: [{ name: 'qa', entries: before }] }, 'everything may move');
+  assert.match(parse([], '').error, /could not be read/);
+  const bad = [{ name: '../x', entries: qa }, { name: 'QA', entries: qa }, { name: 'nul', entries: qa }, { name: 'qa', entries: 'not dated' }, { name: 'qa', entries: '' }, { name: 'qa' }, null];
+  for (const n of bad) assert.match(parse([n]).error, /notes cannot be used/, JSON.stringify(n));
+  assert.match(parse([{ name: 'qa', entries: qa }, { name: 'qa', entries: qa }]).error, /notes cannot be used/);
+  assert.match(parse('x').error, /notes cannot be used/);
+
+  const root = tmp();
+  const dir = makeBot(root, 'trad');
+  const file = (...p) => path.join(dir, ...p);
+  const read = (...p) => fs.readFileSync(file(...p), 'utf8');
+  fs.writeFileSync(file('MEMORY.md'), before + '\n', { mode: 0o600 });
+  fs.mkdirSync(file('memory'), { mode: 0o700 });
+  fs.writeFileSync(file('memory', 'old.md'), '# Old\n- a fact\n\n', { mode: 0o600 });
+  const notes = [{ name: 'qa', entries: before.split('\n')[0] }, { name: 'old', entries: before.split('\n')[1] }];
+  // Refused: nothing written.
+  assert.match(replaceMemory(dir, kept, [{ name: '../x', entries: qa }]).error, /notes cannot be used/);
+  fs.writeFileSync(file('memory', 'full.md'), 'x'.repeat(19990), { mode: 0o600 });
+  assert.match(replaceMemory(dir, kept, [{ name: 'qa', entries: qa }, { name: 'full', entries: qa }]).error, /full would exceed/);
+  fs.rmSync(file('memory', 'full.md'));
+  assert.equal(read('MEMORY.md'), before + '\n');
+  assert.ok(!fs.existsSync(file('memory', 'qa.md')) && !fs.existsSync(file('MEMORY.md.prev')));
+  // A new note, and one added to; undone.
+  assert.deepEqual(replaceMemory(dir, kept, notes), {});
+  assert.equal(read('MEMORY.md'), kept + '\n');
+  assert.equal(read('memory', 'qa.md'), notes[0].entries + '\n');
+  assert.equal(read('memory', 'old.md'), '# Old\n- a fact\n' + notes[1].entries + '\n');
+  if (POSIX) assert.equal(fs.statSync(file('memory', 'qa.md')).mode & 0o777, 0o600);
+  assert.deepEqual(undoMemory(dir), {});
+  assert.equal(read('MEMORY.md'), before + '\n');
+  assert.ok(!fs.existsSync(file('memory', 'qa.md')) && !fs.existsSync(file('MEMORY.md.prev.json')));
+  assert.equal(read('memory', 'old.md'), '# Old\n- a fact\n\n');
+  // Edited since: left as it is.
+  assert.deepEqual(replaceMemory(dir, kept, notes), {});
+  fs.writeFileSync(file('memory', 'qa.md'), 'mine\n', { mode: 0o600 });
+  assert.deepEqual(undoMemory(dir), {});
+  assert.equal(read('memory', 'qa.md'), 'mine\n');
+  // A later replacement without notes forgets the earlier ones.
+  assert.deepEqual(replaceMemory(dir, kept, notes), {});
+  const note = read('memory', 'qa.md');
+  assert.deepEqual(replaceMemory(dir, kept), {});
+  assert.deepEqual(undoMemory(dir), {});
+  assert.equal(read('memory', 'qa.md'), note);
+  // Too many notes.
+  for (let i = 0; i < 19; i++) fs.writeFileSync(file('memory', 'n' + i + '.md'), 'x', { mode: 0o600 });
+  assert.match(replaceMemory(dir, kept, [{ name: 'one-more', entries: qa }]).error, /more than 20/);
 });

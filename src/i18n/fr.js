@@ -220,6 +220,9 @@ module.exports = {
       compactUnreadable: 'La proposition n’a pas pu être lue : réessayez',
       compactFormat: 'La proposition ne garde pas une entrée datée par ligne (« - AAAA-MM-JJ : texte ») : réessayez',
       compactLonger: 'La proposition n’est pas plus courte que la mémoire actuelle',
+      compactNotes: "Les notes proposées ne sont pas utilisables (nom ou entrées) : réessayez",
+      noteFull: "La note {name} dépasserait {max} caractères",
+      notesTooMany: "Il y aurait plus de {max} notes dans memory/",
       noPrevious: 'Aucune ancienne mémoire à remettre',
     },
     edit: {
@@ -506,6 +509,8 @@ module.exports = {
         compacting: 'L’agent du bot prépare une mémoire plus courte…',
         compactSaveFirst: 'Enregistrez d’abord vos changements de la mémoire',
         compactProposal: 'Proposition',
+        compactNoteNew: "Déplacé dans une nouvelle note, memory/{name}.md",
+        compactNoteAdd: "Ajouté à la note memory/{name}.md",
         compactResult: '{before} → {after} caractères, proposé par {agent}',
         memoryReplace: 'Remplacer',
         memoryIgnore: 'Ignorer',

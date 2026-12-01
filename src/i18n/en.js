@@ -222,6 +222,9 @@ module.exports = {
       compactUnreadable: 'The proposal could not be read: try again',
       compactFormat: 'The proposal does not keep one dated entry per line ("- YYYY-MM-DD : text"): try again',
       compactLonger: 'The proposal is not shorter than the current memory',
+      compactNotes: "The proposed notes cannot be used (name or entries): try again",
+      noteFull: "The note {name} would exceed {max} characters",
+      notesTooMany: "There would be more than {max} notes in memory/",
       noPrevious: 'No previous memory to put back',
     },
     edit: {
@@ -508,6 +511,8 @@ module.exports = {
         compacting: 'The bot’s agent is writing a shorter memory…',
         compactSaveFirst: 'Save your changes to the memory first',
         compactProposal: 'Proposal',
+        compactNoteNew: "Moved to a new note, memory/{name}.md",
+        compactNoteAdd: "Added to the note memory/{name}.md",
         compactResult: '{before} → {after} characters, proposed by {agent}',
         memoryReplace: 'Replace',
         memoryIgnore: 'Ignore',

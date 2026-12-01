@@ -739,14 +739,25 @@
       prop.value = c.proposal.memory;
       prop.dataset.focusKey = 'memory-proposal';
       const line = el('div', 'set-inline wrap');
-      const replace = button(t('settings.bots.memoryReplace'), () => memoryChange(b, () => opts.api.replaceMemory(b.id, c.proposal.memory), 'settings.bots.memoryReplaced'), 'set-btn small primary');
+      const replace = button(t('settings.bots.memoryReplace'), () => memoryChange(b, () => opts.api.replaceMemory(b.id, c.proposal.memory, c.proposal.notes), 'settings.bots.memoryReplaced'), 'set-btn small primary');
       replace.dataset.action = 'memory-replace';
       line.append(
         el('span', 'set-unit', t('settings.bots.compactResult', { before: c.proposal.before.toLocaleString(), after: c.proposal.after.toLocaleString(), agent: c.proposal.agent })),
         replace,
         button(t('settings.bots.memoryIgnore'), () => { compacting = null; render(); })
       );
-      memoryBox.append(el('div', 'set-label', t('settings.bots.compactProposal')), prop, line);
+      memoryBox.append(el('div', 'set-label', t('settings.bots.compactProposal')), prop);
+      for (const n of c.proposal.notes) {
+        const note = el('textarea', 'set-textarea');
+        note.rows = 3;
+        note.readOnly = true;
+        note.value = n.entries;
+        note.dataset.focusKey = `memory-note-${n.name}`;
+        const name = t(topics.some((tp) => tp.name === n.name) ? 'settings.bots.compactNoteAdd' : 'settings.bots.compactNoteNew', { name: n.name });
+        note.setAttribute('aria-label', name);
+        memoryBox.append(el('div', 'set-label', name), note);
+      }
+      memoryBox.append(line);
     }
 
     // What stays in the files: the agent, the ceiling, the folder.
