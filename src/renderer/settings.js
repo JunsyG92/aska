@@ -138,6 +138,7 @@
         };
   let creating = null; // { label, describe, busy, proposal, error } while a new bot is being made
   let compacting = null; // { botId, busy, proposal, error } while a memory is being compacted
+  let drawing = null; // { botId, wish, busy, proposal, error } while a robot is being drawn
   let removeArmed = null; // bot whose deletion waits for a second click
   const botList = () => (botData ? botData.bots : []);
   const draftOf = (b) => (botDrafts[b.id] = botDrafts[b.id] || botFields(b));
@@ -295,6 +296,76 @@
     if (s.error) setMessage(s.error, 'err');
     opts.onSaved(s);
     await refreshBots();
+  }
+
+  // A robot drawn by the bot's agent: shown next to the current one, kept only by "Use it".
+  async function drawNow(b) {
+    if (!drawing || drawing.busy) return;
+    Object.assign(drawing, { busy: true, error: null });
+    render();
+    const mine = drawing;
+    const r = await opts.api.drawBotAvatar(b.id, mine.wish);
+    if (drawing !== mine) return; // closed meanwhile
+    mine.busy = false;
+    if (r.error) mine.error = r.error;
+    else if (r.image) mine.proposal = r;
+    render();
+  }
+
+  function stopDrawing() {
+    if (drawing && drawing.busy) opts.api.cancelBotDraft();
+    drawing = null;
+    render();
+  }
+
+  async function keepDrawing(b) {
+    const r = await opts.api.keepBotDrawing(b.id);
+    if (r.error) return setMessage(r.error, 'err');
+    drawing = null;
+    botData = { ...botData, bots: r.bots };
+    opts.onSaved(r.state);
+    render();
+    setMessage(t('settings.bots.drawKept'), 'ok');
+  }
+
+  function drawingBox(b, d) {
+    const box = el('div', 'set-stack set-drawing');
+    const act = (text, onClick, action, cls = 'set-btn small') => {
+      const x = el('button', cls, text);
+      x.type = 'button';
+      x.dataset.action = action;
+      x.addEventListener('click', onClick);
+      return x;
+    };
+    const line = el('div', 'set-inline wrap');
+    const wish = textInput(drawing.wish, (v) => { drawing.wish = v; }, { focusKey: 'draw-wish', max: 200, placeholder: t('settings.bots.drawWish') });
+    wish.setAttribute('aria-label', t('settings.bots.drawWish'));
+    wish.disabled = drawing.busy;
+    wish.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      drawNow(b);
+    });
+    line.append(wish);
+    if (drawing.busy) line.append(el('span', 'set-unit', t('settings.bots.drawing', { agent: b.agentLabel })));
+    else line.append(act(t(drawing.proposal ? 'settings.bots.drawAgain' : 'settings.bots.drawStart'), () => drawNow(b), 'draw-start'));
+    line.append(act(t('settings.cancel'), stopDrawing, 'draw-cancel'));
+    box.append(line);
+    if (drawing.error) box.append(el('div', 'set-error', drawing.error));
+    if (drawing.proposal && !drawing.busy) {
+      const row = el('div', 'set-inline wrap');
+      for (const [src, px, name] of [[avatarUrl(b, d), 72, t('settings.bots.drawCurrent')], [drawing.proposal.image, 72, t('settings.bots.drawNew')], [drawing.proposal.image, 24, t('settings.bots.drawNew')]]) {
+        const img = el('img', 'set-drawn');
+        img.src = src;
+        img.alt = name;
+        img.title = name;
+        img.style.setProperty('--px', `${px}px`);
+        row.append(img);
+      }
+      row.append(act(t('settings.bots.drawKeep'), () => keepDrawing(b), 'draw-keep', 'set-btn small primary'));
+      box.append(row);
+    }
+    return box;
   }
 
   function textInput(value, onInput, { focusKey, max, placeholder } = {}) {
@@ -492,7 +563,22 @@
     }
     tools.append(button(t('settings.bots.importImage'), () => botPicture(b.id, false)));
     if (b.image) tools.append(button(t('settings.bots.removeImage'), () => botPicture(b.id, true)));
+    const mineDrawing = drawing && drawing.botId === b.id;
+    if (!mineDrawing) {
+      const draw = button(t('settings.bots.draw'), () => {
+        if (drawing && drawing.busy) return;
+        drawing = { botId: b.id, wish: '', busy: false, proposal: null, error: null };
+        render();
+        const f = root.querySelector('[data-focus-key="draw-wish"]');
+        if (f) f.focus();
+      });
+      draw.dataset.action = 'draw';
+      tools.append(draw);
+    }
     avatarBox.append(preview, tools);
+    const avatarStack = el('div', 'set-stack');
+    avatarStack.append(avatarBox);
+    if (mineDrawing) avatarStack.append(drawingBox(b, d));
 
     const name = textInput(d.label, (v) => {
       d.label = v;
@@ -685,7 +771,7 @@
       section(
         d.label || b.id,
         onRow,
-        wide(field(t('settings.bots.avatar'), avatarBox, { error: errs.avatar })),
+        wide(field(t('settings.bots.avatar'), avatarStack, { error: errs.avatar, hint: mineDrawing ? t('settings.bots.drawHint', { agent: b.agentLabel }) : undefined })),
         field(t('settings.bots.name'), name, { error: errs.label }),
         field(t('settings.bots.description'), description, { error: errs.description }),
         field(t('settings.bots.color'), colorBox, { error: errs.color }),
@@ -1202,8 +1288,9 @@
     errors = {};
     botDrafts = {};
     botErrors = {};
-    if ((creating && creating.busy) || (compacting && compacting.busy)) opts.api.cancelBotDraft();
+    if ((creating && creating.busy) || (compacting && compacting.busy) || (drawing && drawing.busy)) opts.api.cancelBotDraft();
     compacting = null;
+    drawing = null;
     creating = null;
     removeArmed = null;
     message = { text: '', kind: '' };
@@ -1226,6 +1313,7 @@
     botErrors = {};
     creating = null;
     compacting = null;
+    drawing = null;
     removeArmed = null;
     if (!botList().some((b) => b.id === botSel)) botSel = botList()[0] ? botList()[0].id : null;
     capture = null;

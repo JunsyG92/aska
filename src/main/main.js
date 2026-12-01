@@ -12,7 +12,7 @@ const { discoverModels } = require('./models');
 const src = require('./sources');
 const { shouldNotify, notificationContent, createNotifier } = require('./notify');
 const { Tabs } = require('./tabs');
-const { exportBot, parseBotFile, writeImported, BOT_FILE_MAX, MAKER_ID, botSheets, isRemote, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, topicsIn, topicDocs, exportMemory, loadBots, saveBot, createBot, deleteBot, draftPrompt, parseDraft, DESCRIPTION_MAX, seedBots, systemText, fingerprint, invocationFor, importAvatar, clearAvatar } = require('./bots');
+const { drawPrompt, parseDrawing, svgUrl, keepDrawing, WISH_MAX, exportBot, parseBotFile, writeImported, BOT_FILE_MAX, MAKER_ID, botSheets, isRemote, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, topicsIn, topicDocs, exportMemory, loadBots, saveBot, createBot, deleteBot, draftPrompt, parseDraft, DESCRIPTION_MAX, seedBots, systemText, fingerprint, invocationFor, importAvatar, clearAvatar } = require('./bots');
 const sec = require('./security');
 const { runAgent } = require('./runner');
 const { resolveLaunch, buildCommand, extendedPath, commandLineExcess } = require('./launch');
@@ -1663,6 +1663,53 @@ function registerIpc() {
     if (!res.ok && !answer.trim()) return { error: t('bots.draft.failed', { agent: agent.label, error: res.error || (res.stderrTail || '').slice(-300) || res.reason }) };
     const c = parseCompact(answer, before);
     return c.error ? { error: c.error } : { memory: c.memory, before: before.length, after: c.memory.length, agent: agent.label };
+  });
+  // A robot drawn by the bot's agent, read-only in Aska's empty folder, without
+  // its personality. Kept here, cleaned, until the user takes it: nothing is
+  // written before. One at a time, shared with the drafts (cancelled the same way).
+  let drawn = null; // { botId, svg }
+  handle('aska:bot-avatar-draw', async (req) => {
+    const bot = req && typeof req.botId === 'string' && Object.hasOwn(bots, req.botId) ? bots[req.botId] : null;
+    if (!bot) return { error: t('errors.unknownBot') };
+    const wish = typeof req.wish === 'string' ? req.wish.slice(0, WISH_MAX) : '';
+    if (draftRun) return { error: t('bots.draft.busy') };
+    const agent = agents[bot.agent];
+    if (!agent || !agent.binPath) return { error: t('errors.unknownAgent') };
+    let inv;
+    try {
+      inv = buildInvocation(agent, 'read', drawPrompt({ label: bot.label, description: bot.description, color: bot.color, wish }), { model: modelOf(agent, bot), trusted: true });
+    } catch (e) {
+      return { error: e.message };
+    }
+    drawn = null;
+    let answer = '';
+    const startedAt = new Date().toISOString();
+    draftRun = launchAgent(
+      agent,
+      inv.argv,
+      { cwd: fsRealWorkspace(), stdin: inv.stdin, output: agent.output, timeoutMs: Math.min(cfg.timeoutSec, 300) * 1000, maxBytes: 512 * 1024 },
+      (ev) => {
+        if (ev.type === 'text') answer += ev.text;
+      }
+    );
+    const res = await draftRun.done;
+    draftRun = null;
+    sec.appendAudit(P.audit, { ts: startedAt, drawing: true, agent: agent.id, bot: bot.id, mode: 'read', argv: inv.logArgv, result: res.reason, durationMs: res.durationMs });
+    if (res.reason === 'cancel') return { cancelled: true };
+    if (!res.ok && !answer.trim()) return { error: t('bots.draft.failed', { agent: agent.label, error: res.error || (res.stderrTail || '').slice(-300) || res.reason }) };
+    const d = parseDrawing(answer);
+    if (d.error) return { error: d.error };
+    drawn = { botId: bot.id, svg: d.svg };
+    return { image: svgUrl(d.svg), agent: agent.label };
+  });
+  handle('aska:bot-avatar-keep', (botId) => {
+    const bot = typeof botId === 'string' && Object.hasOwn(bots, botId) ? bots[botId] : null;
+    if (!bot || !drawn || drawn.botId !== botId) return { error: t('bots.drawing.gone') };
+    const r = keepDrawing(bot.dir, drawn.svg);
+    if (r.error) return { error: r.error };
+    drawn = null;
+    reloadBots();
+    return { bots: botsList(), state: publicState() };
   });
   // Replace the memory with the reviewed proposal (the previous one kept for one undo), or undo.
   const memoryChange = (botId, fn) => {
