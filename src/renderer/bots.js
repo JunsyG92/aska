@@ -13,7 +13,7 @@
 
   let nav = null;
   let opts = {};
-  let section = 'tasks';
+  let section = 'dashboard'; // 'dashboard' | 'tasks'
   let running = []; // what runs now: [{ kind, id, n?, bot, label, text, since }]
 
   const t = (k, p) => opts.t(k, p);
@@ -52,6 +52,7 @@
     const tasks = new Set(running.filter((r) => r.kind === 'task').map((r) => r.id)).size;
     const list = el('div', 'bm-list');
     list.append(
+      entry(t('botsMode.dashboard'), { key: 'dashboard', count: opts.toSee(), current: section === 'dashboard', onClick: () => open('dashboard') }),
       entry(t('botsMode.tasks'), { key: 'tasks', count: tasks, current: section === 'tasks', onClick: () => open('tasks') }),
       entry(t('botsMode.newTask'), { key: 'new-task', onClick: () => { open('tasks').then(() => window.AskaTasks.create()); } })
     );
@@ -76,12 +77,14 @@
     opts.onSection(section);
     render();
     if (section === 'tasks') await window.AskaTasks.open();
+    else await window.AskaDashboard.open();
   }
 
   /** What runs now changed (aska:bots). */
   function onRunning(list) {
     running = Array.isArray(list) ? list : [];
     render();
+    window.AskaDashboard.changed();
   }
 
   /** Esc: one step back in the section shown, then the chat. */

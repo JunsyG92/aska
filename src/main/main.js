@@ -1501,6 +1501,26 @@ function registerIpc() {
     refreshTray();
     return { ok: true };
   });
+  // Stops one scheduled request ("bot/id") that is running.
+  handle('aska:schedule-cancel', (key) => {
+    const r = typeof key === 'string' && scheduler ? scheduler.running.get(key) : null;
+    if (r) r.handle.cancel();
+    return { ok: !!r };
+  });
+  // The dashboard of the Bots mode, read when it opens and when something changed.
+  handle('aska:bots-overview', () => {
+    const { upcoming, results } = require('./overview');
+    let list = [];
+    try {
+      list = tasksModule().list();
+    } catch { /* no git: no tasks */ }
+    const labelOf = (id) => (Object.hasOwn(bots, id) ? bots[id].label : id);
+    return {
+      running: botsRunning(),
+      upcoming: upcoming(scheduledItems(), (bot, s) => (scheduler ? scheduler.next(bot.id, s) : null)),
+      results: results(store.list(), list, labelOf),
+    };
+  });
   handle('aska:schedule-list', () => Object.values(bots).flatMap((b) => publicSchedules(b).map((s) => ({ ...s, bot: b.id, label: b.label }))));
   // "/schedule @bot weekdays 09:00 text": first what it would do, then written on confirm.
   handle('aska:schedule-add', (req) => {

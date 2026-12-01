@@ -169,7 +169,10 @@
   }
 
   // Scheduled answers not opened yet: a count on the history button.
+  let inboxSize = 0;
   function setInbox(n) {
+    inboxSize = n;
+    window.AskaBots.render();
     const btn = $('hist-btn');
     if (n) btn.dataset.count = n > 9 ? '9+' : String(n);
     else delete btn.dataset.count;
@@ -1651,6 +1654,8 @@
       await window.AskaBots.open(section);
     } else {
       tasksBox.hidden = true;
+      $('bots-dash').hidden = true;
+      window.AskaDashboard.close();
       const back = chatWide;
       chatWide = null;
       setWide(back);
@@ -2026,9 +2031,30 @@
     api,
     t,
     bots: () => bots,
-    onSection: (s) => { tasksBox.hidden = s !== 'tasks'; },
+    toSee: () => inboxSize,
+    onSection: (s) => {
+      tasksBox.hidden = s !== 'tasks';
+      $('bots-dash').hidden = s !== 'dashboard';
+    },
     onChat: (id) => chatWith(id),
     onClose: () => showBots(false),
+  });
+  window.AskaDashboard.init($('bots-dash'), {
+    api,
+    t,
+    bots: () => bots,
+    onTab: async (id) => {
+      await showBots(false);
+      activateTab(id);
+    },
+    onTask: async (id) => {
+      await window.AskaBots.open('tasks');
+      window.AskaTasks.show(id);
+    },
+    onConversation: async (id) => {
+      await showBots(false);
+      openConversation(id);
+    },
   });
   api.onTask((task) => window.AskaTasks.onTask(task));
   api.onBots(setBotsRunning);
