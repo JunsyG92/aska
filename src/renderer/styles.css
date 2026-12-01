@@ -1586,3 +1586,33 @@ kbd {
 .set-drawing .set-inline.wrap { justify-content: flex-start; }
 .set-drawing { gap: 8px; }
 .set-drawn { width: var(--px); height: var(--px); border-radius: 50%; object-fit: cover; }
+
+/* Dashboard of the Bots mode. */
+.bots-dash { flex: 1 1 auto; min-width: 0; padding: 6px 18px 18px; overflow-y: auto; outline: 0; }
+.bd-block { padding: 10px 0; }
+.bd-block .set-hint { margin: 0 0 6px; }
+.bd-empty { margin: 4px 0; color: var(--muted); font-size: 13px; }
+.bd-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.bd-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bd-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: 400 13.5px/1.3 var(--font);
+  text-align: left;
+}
+button.bd-main { cursor: pointer; }
+button.bd-main:hover { background: var(--surface-2); }
+button.bd-main:focus-visible { outline: 2px solid var(--agent); outline-offset: 1px; }
+.bd-who { flex: none; font-weight: 600; }
+.bd-text { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.bd-time { flex: none; color: var(--faint); font: 12px/1 var(--mono); }
+.tk-status.review { --c: var(--auto); }

@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld('aska', {
   importBot: () => ipcRenderer.invoke('aska:bot-import'),
   cancelBotDraft: () => ipcRenderer.invoke('aska:bot-draft-cancel'),
   deleteBot: (id) => ipcRenderer.invoke('aska:bot-delete', id),
+  botsOverview: () => ipcRenderer.invoke('aska:bots-overview'),
+  cancelSchedule: (key) => ipcRenderer.invoke('aska:schedule-cancel', key),
   runSchedule: (botId, id) => ipcRenderer.invoke('aska:schedule-run', { botId, id }),
   listSchedules: () => ipcRenderer.invoke('aska:schedule-list'),
   addSchedule: (text, botId, confirm) => ipcRenderer.invoke('aska:schedule-add', { text, botId, confirm: confirm === true }),

@@ -700,6 +700,13 @@
   /** A new task (side panel of the Bots mode): its form, or the plan being reviewed. */
   const create = () => go('new');
 
+  /** The board of a task (from the dashboard). */
+  function show(id) {
+    if (!tasks.some((x) => x.id === id)) return;
+    current = id;
+    go('list');
+  }
+
   /** Esc: back from a task's board to the list, otherwise closes the view. */
   function requestClose() {
     if (armed) {
@@ -718,5 +725,5 @@
     return true;
   }
 
-  window.AskaTasks = { init, open, create, onTask, requestClose };
+  window.AskaTasks = { init, open, create, show, onTask, requestClose };
 })();

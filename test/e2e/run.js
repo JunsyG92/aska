@@ -1653,12 +1653,12 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     const wideBefore = await page.evaluate(() => document.getElementById('panel').classList.contains('wide'));
     const botsModeTabs = await page.locator('.tab').count();
     await page.click('#bots-btn');
-    await page.waitForSelector('#bots-view:not([hidden]) #tasks:not([hidden]) .tk-goal');
+    await page.waitForSelector('#bots-view:not([hidden]) #bots-dash:not([hidden]) .bd-block');
     assert.equal(await page.isVisible('#input'), false);
     assert.equal(await page.isVisible('#mode-chat'), true);
     await page.waitForFunction(() => document.getElementById('panel').classList.contains('wide') && !document.getElementById('panel').classList.contains('morphing'));
     assert.ok(await page.locator('.bm-bots .bm-entry').count() >= 2, 'the bots');
-    assert.equal(await page.getAttribute('.bm-entry[data-key="tasks"]', 'aria-current'), 'page');
+    assert.equal(await page.getAttribute('.bm-entry[data-key="dashboard"]', 'aria-current'), 'page');
     assert.ok((await page.locator('.bar').boundingBox()).y < (await page.locator('#bots-view').boundingBox()).y, 'the bar on top');
     await shot('28-bots-mode-light');
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -1702,6 +1702,61 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     await page.keyboard.press('Control+w');
     await page.waitForFunction((n) => document.querySelectorAll('.tab').length <= n, botsModeTabs);
     await page.fill('#input', '');
+
+    // ---------- dashboard: running, coming up, done; live ----------
+    const newConversationTab = async () => {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('aska:new-conversation'));
+      await page.waitForFunction(() => document.querySelectorAll('.turn').length === 0);
+      await page.waitForTimeout(200);
+    };
+    const dash = () => page.locator('#bots-dash');
+    const projNow = fs.readFileSync(path.join(projBot, 'bot.json'), 'utf8');
+    fs.writeFileSync(path.join(projBot, 'bot.json'), JSON.stringify({ ...JSON.parse(projNow), schedules: [{ id: 'veille', when: 'daily 09:00', prompt: 'Veille <b>du jour</b> [slow]' }] }), { mode: 0o600 });
+    await app.evaluate(({ app }) => app.emit('second-instance', {}, ['--reload']));
+    await page.waitForFunction(() => window.aska.listSchedules().then((l) => l.some((x) => x.id === 'veille')));
+    await newConversationTab();
+    await send('@trad');
+    await page.waitForFunction(() => document.getElementById('bot-name').textContent === 'Traducteur 2');
+    await send('Long travail [slow]');
+    await settled('running');
+    await page.waitForFunction(() => document.getElementById('bots-btn').dataset.count === '1');
+    await page.click('#bots-btn');
+    await page.click('.bm-entry[data-key="dashboard"]');
+    await page.waitForSelector('.bd-row[data-kind="tab"]');
+    assert.match(await page.textContent('.bd-row[data-kind="tab"]'), /Traducteur 2Long travail \[slow\]/);
+    assert.equal(await page.locator('.bm-entry[data-key="bot:trad"] .bm-dot').count(), 1);
+    assert.match(await page.textContent('.bd-row[data-kind="upcoming"]'), /ProjetVeille <b>du jour<\/b>/, 'plain text');
+    assert.equal(await dash().locator('b:not(.bd-who)').count(), 0);
+    // A schedule started now shows up by itself, and is stopped alone.
+    assert.ok((await page.evaluate(() => window.aska.runSchedule('projet', 'veille'))).ok);
+    await page.waitForSelector('.bd-row[data-kind="schedule"] .set-btn');
+    assert.equal(await page.getAttribute('#mode-bots', 'data-count'), '2');
+    await shot('29-dashboard-light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForTimeout(200);
+    await shot('29-dashboard-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.click('.bd-block:first-of-type .bd-row[data-kind="schedule"] .set-btn');
+    await page.waitForFunction(() => document.getElementById('mode-bots').dataset.count === '1');
+    assert.equal(await page.locator('.bd-row[data-kind="tab"]').count(), 1, 'the tab still works');
+    await page.waitForFunction(() => /Veille.*arrêté/.test(document.querySelector('.bd-block:last-of-type').textContent));
+    // A click leads to the tab; stopped from there as usual.
+    await page.click('.bd-row[data-kind="tab"] .bd-main');
+    await page.waitForSelector('#bots-view', { state: 'hidden' });
+    assert.equal(await page.getAttribute('#panel', 'data-state'), 'running');
+    // Stopped from the dashboard.
+    await page.keyboard.press('Control+Shift+T');
+    await page.waitForSelector('.bd-row[data-kind="tab"] .set-btn');
+    await page.click('.bd-row[data-kind="tab"] .set-btn');
+    await page.waitForFunction(() => !document.querySelector('.bd-row[data-kind="tab"]') && !document.getElementById('mode-bots').dataset.count);
+    assert.match(await dash().textContent(), /Aucun bot ne travaille/);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#bots-view', { state: 'hidden' });
+    fs.writeFileSync(path.join(projBot, 'bot.json'), projNow, { mode: 0o600 });
+    await app.evaluate(({ app }) => app.emit('second-instance', {}, ['--reload']));
+    await page.waitForFunction(() => window.aska.listSchedules().then((l) => !l.length));
+    await page.keyboard.press('Control+w');
+    await page.waitForTimeout(300);
 
     // ---------- Tasks view: new task, plan to review, live board, actions ----------
     await send('/tache');
@@ -1881,6 +1936,11 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     assert.equal(await page.locator('[data-action="wave"]').count(), 0, 'the goal is reached: no button for another wave');
     assert.match(await page.locator('.tk-sub[data-n="2"] .tk-who').textContent(), /suite de la n°1/);
     await shot('23-tasks-waves-light');
+    await page.click('.bm-entry[data-key="dashboard"]');
+    await page.waitForSelector('.bd-row[data-kind="task"]');
+    assert.match(await page.textContent('.bd-row[data-kind="task"]'), /Relire les apps.*terminé/);
+    await page.click('.bd-row[data-kind="task"] .bd-main');
+    await page.waitForSelector('.tk-wave-note');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await page.waitForSelector('#tasks', { state: 'hidden' });
