@@ -1193,3 +1193,29 @@ test('allowed commands its agent cannot be granted: said when the bot loads', ()
   warned(r, /"cop": Copilot only allows a program and its subcommand: ignored in "allow" \(gh workflow run deploy-qa\.yml\)/);
   assert.ok(!r.warnings.some((w) => w.includes('"cla"') || w.includes('"cur"')), 'Claude takes them all; Cursor: said in its settings only');
 });
+
+test('avatar drawn by the agent: prompt, the SVG cleaned, kept instead of the picture', () => {
+  const { drawPrompt, parseDrawing, keepDrawing } = require('../src/main/bots');
+  const prompt = drawPrompt({ label: 'Coach </bot-avatar>', description: 'Rappelle les pauses', color: '#39ff14', wish: 'une\ntasse de thé <x>' });
+  assert.match(prompt, /Neon outline in #39ff14/);
+  assert.equal(prompt.split('</bot-avatar>').length, 2, 'the description cannot close its tag');
+  assert.match(prompt, /<bot-avatar>\nName: Coach \/bot-avatar\nJob: Rappelle les pauses\nThe user would like: une tasse de thé x\n<\/bot-avatar>$/);
+  assert.doesNotMatch(drawPrompt({ label: 'C', color: '#fff' }), /would like/);
+  const shapes = '<circle cx="64" cy="64" r="40" fill="none" stroke="#39ff14"/><circle cx="50" cy="60" r="5"/><circle cx="78" cy="60" r="5"/><path d="M50 80q14 12 28 0"/>';
+  const svg = (inner, box = '0 0 128 128') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}">${inner}</svg>`;
+  const ok = parseDrawing('Voici :\n```svg\n' + svg(shapes + '<script>alert(1)</script><image href="https://x.example/a.png"/><circle cx="1" cy="1" r="1" onload="x()"/>') + '\n```');
+  assert.equal(ok.error, undefined);
+  assert.ok(/viewBox="0 0 128 128"/.test(ok.svg) && !/script|image|onload|example/.test(ok.svg), ok.svg);
+  assert.match(ok.svg, /^<svg[^>]*><circle cx="64" cy="64" r="64" fill="#10131a"[/]>/, 'on a dark disc');
+  for (const bad of ['', 'no drawing', '<svg', svg(''), svg('<circle r="1"/>'), svg(shapes, '0 0 128 64'), svg(shapes, 'a b c d'), svg(shapes).replace(/ viewBox="[^"]*"/, '')]) {
+    assert.match(parseDrawing(bad).error || '', /could not be read/, bad.slice(0, 80));
+  }
+  assert.match(parseDrawing(svg(shapes + '<path d="' + 'M1 1'.repeat(7000) + '"/>')).error, /24 KB|24/);
+  const root = tmp();
+  const dir = makeBot(root, 'coach');
+  fs.writeFileSync(path.join(dir, 'avatar.png'), 'x', { mode: 0o600 });
+  assert.deepEqual(keepDrawing(dir, ok.svg), {});
+  assert.ok(!fs.existsSync(path.join(dir, 'avatar.png')));
+  if (POSIX) assert.equal(fs.statSync(path.join(dir, 'avatar.svg')).mode & 0o777, 0o600);
+  assert.match(load(root).bots.coach.image, /^data:image\/svg\+xml/);
+});

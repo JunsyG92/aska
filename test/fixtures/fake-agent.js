@@ -82,6 +82,13 @@ process.stdin.on('end', async () => {
       '```',
       '',
     ].join('\n'));
+  } else if (mode === 'stream' && prompt.includes('<bot-avatar>')) {
+    // A robot drawn for a bot (settings), with what must be cleaned out.
+    j({ type: 'system', subtype: 'init', model: 'fake-model-1', session_id: 'sess-0007-draw' });
+    await sleep(Number(process.env.FAKE_DELAY || 15) * 10);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><script>alert(1)</script><rect x="28" y="34" width="72" height="60" rx="18" fill="#39ff1433" stroke="#39ff14" stroke-width="3"/><circle cx="50" cy="60" r="8" fill="#39ff14"/><circle cx="78" cy="60" r="8" fill="#39ff14"/><path d="M48 78q16 14 32 0" fill="none" stroke="#39ff14" stroke-width="3"/><path d="M64 34V18" stroke="#39ff14" stroke-width="3"/></svg>';
+    j({ type: 'assistant', message: { content: [{ type: 'text', text: svg }] } });
+    j({ type: 'result', subtype: 'success', is_error: false, result: 'fin' });
   } else if (mode === 'stream' && prompt.includes('<memory>')) {
     // A bot's memory to compact (settings): only its last entry is kept.
     j({ type: 'system', subtype: 'init', model: 'fake-model-1', session_id: 'sess-0006-memory' });

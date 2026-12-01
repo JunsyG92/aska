@@ -1230,6 +1230,33 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     await page.waitForSelector('#settings', { state: 'hidden' });
     await page.evaluate(() => window.aska.saveBot('trad', { memory: '' })); // the next checks expect no memory
 
+    // ---------- settings: a robot drawn by the agent, kept only by "Use it" ----------
+    await page.keyboard.press('Control+,');
+    await page.waitForSelector('#settings:not([hidden]) .set-section');
+    await page.click('.set-tab[data-page="bots"]');
+    await page.click('.set-bot[data-bot="trad"]');
+    const tradSvg = path.join(P.bots, 'trad', 'avatar.svg');
+    const tradPics = ['avatar.png', 'avatar.svg'].map((x) => path.join(P.bots, 'trad', x)).filter((x) => fs.existsSync(x)).map((x) => [x, fs.readFileSync(x)]);
+    await page.click('[data-action="draw"]');
+    await page.fill('[data-focus-key="draw-wish"]', 'un globe terrestre');
+    const drawFrom = calls().length;
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-action="draw-keep"]', { timeout: 20000 });
+    const drawCall = calls()[drawFrom];
+    assert.ok(drawCall.args.includes('plan') && !drawCall.args.includes('--append-system-prompt'), 'the agent only reads, without the personality');
+    assert.match(drawCall.stdin, /<bot-avatar>\nName: Traducteur 2\n[\s\S]*would like: un globe terrestre/);
+    assert.deepEqual(['avatar.png', 'avatar.svg'].map((x) => path.join(P.bots, 'trad', x)).filter((x) => fs.existsSync(x)).map((x) => [x, fs.readFileSync(x)]), tradPics, 'nothing written yet');
+    assert.equal(await page.locator('.set-drawn').count(), 3);
+    await shot('27-settings-drawing-light');
+    await page.click('[data-action="draw-keep"]');
+    await page.waitForFunction(() => /Nouveau robot enregistré/.test(document.querySelector('#settings .set-message').textContent));
+    assert.ok(fs.readFileSync(tradSvg, 'utf8').includes('M48 78q16 14 32 0') && !fs.readFileSync(tradSvg, 'utf8').includes('script'));
+    assert.match((await page.evaluate(() => window.aska.keepBotDrawing('trad'))).error, /plus là/, 'once');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#settings', { state: 'hidden' });
+    await page.evaluate(() => window.aska.clearBotAvatar('trad'));
+    for (const [x, data] of tradPics) fs.writeFileSync(x, data, { mode: 0o600 });
+
     // ---------- settings: schedules ("run now", read-only), and /schedule ----------
     await page.keyboard.press('Control+,');
     await page.waitForSelector('#settings:not([hidden]) .set-section');

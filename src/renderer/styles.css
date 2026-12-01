@@ -1519,3 +1519,8 @@ kbd {
 .set-schedule .set-textarea { min-height: 44px; }
 .set-time { width: 110px; }
 .set-schedule .set-inline.wrap { justify-content: flex-start; }
+
+/* A robot drawn by the bot's agent, next to the current one. */
+.set-drawing .set-inline.wrap { justify-content: flex-start; }
+.set-drawing { gap: 8px; }
+.set-drawn { width: var(--px); height: var(--px); border-radius: 50%; object-fit: cover; }

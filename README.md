@@ -280,7 +280,7 @@ Each bot is a folder in `~/.aska/bots/<id>/` (`%USERPROFILE%\.aska\bots\<id>\` o
 | `remote` | remote actions among the allowed commands (`git push`, `gh pr create`, `gh workflow run …`, `npm publish`…): `"ask"` (default) asks before each request, with "Allow once", "Always for this folder" or "Without these commands"; `"auto"` runs them without asking. The audit log names the remote actions granted to each request |
 | `cwd` | working folder (absolute path): picking the bot with `@` moves the tab there, as `/cd` does; checked as any folder |
 | `color` | `#rrggbb`; by default the color of its avatar |
-| `avatar` | `variant` (another robot for the same name), `shape` and `emblem` (`auto`, `none` or a name; `auto` guesses it from the bot's name) |
+| `avatar` | `variant` (another robot for the same name), `shape` and `emblem` (`auto`, `none` or a name; `auto` guesses it from the bot's name). A picture of your own, or a robot drawn by the bot's agent (**Have it drawn…** in the settings: read-only, cleaned, saved only when you take it), replaces it (`avatar.png` or `avatar.svg` in its folder) |
 | `enabled` | `false` turns the bot off |
 
 - **Claude** gets the personality as a system prompt (`--append-system-prompt`). The other agents get it as a `<bot>` block before the conversation. A custom agent can name its own option with `"systemFlag"`.
