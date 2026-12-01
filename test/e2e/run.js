@@ -1516,7 +1516,7 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     await page.waitForSelector('.tk-sub [data-action="view-pr"]', { timeout: 30000 });
     assert.match(await page.textContent('#tasks .set-message'), /PR ouverte : https:\/\/github\.com\/example\/web\/pull\/7/);
     assert.equal(await page.textContent('.tk-overview'), 'Réussies : 1 · à vérifier : 0 · échouées : 0 · PR ouvertes : 1');
-    assert.equal(gitIn(webRemote, 'rev-parse', '--verify', 'refs/heads/aska/node-26-et-pr/1').status, 0, 'pushed to origin');
+    assert.equal(gitIn(home, '--git-dir', webRemote, 'rev-parse', '--verify', 'refs/heads/aska/node-26-et-pr/1').status, 0, 'pushed to origin');
     const ghCalls = fs.readFileSync(ghLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     assert.equal(ghCalls.length, 1);
     assert.deepEqual(ghCalls[0].args, ['pr', 'create', '--head', 'aska/node-26-et-pr/1', '--title=Node 26 en place.', '--body-file', '-', '--base', 'main']);
