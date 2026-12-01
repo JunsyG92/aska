@@ -180,6 +180,7 @@ module.exports = {
     soulTooLong: 'Bot "{id}" ignored: SOUL.md is {length} characters long, {max} at most',
     soulLong: 'Bot "{id}": SOUL.md is {length} characters long, sent with every request (keep it under {max})',
     memoryCut: 'Bot "{id}": MEMORY.md is longer than {max} characters, only the most recent entries are sent',
+    badSchedule: 'Bot "{id}", schedule ignored: {error}',
     topicName: 'Bot "{id}": {file} is ignored, a topic name is 1 to 40 lowercase letters, digits or "-"',
     topicsTooMany: 'Bot "{id}": more than {max} notes in memory/, the others are ignored',
     topicCut: 'Bot "{id}": {file} is longer than {max} characters, only its beginning is sent',
@@ -301,6 +302,17 @@ module.exports = {
       followUp: "Left to do",
       footer: "Opened by Aska, for the task \"{goal}\". Review it before merging.",
     },
+  },
+
+  schedules: {
+    notAList: '"schedules" must be a list',
+    tooMany: '{max} schedules at most per bot',
+    badId: '{id}: "id" must be unique (lowercase letters, digits, - or _)',
+    badWhen: '{id}: time "{when}" not understood (daily 09:00, weekdays 09:00, monday 08:30, every 2h; {min} minutes at least)',
+    badPrompt: '{id}: a request of 1 to {max} characters',
+    badCwd: '{id}: folder refused ({error})',
+    badEnabled: '{id}: "enabled" is true or false',
+    notTrusted: '{agent} needs your approval for {path}: send it a request in that folder first',
   },
 
   security: {

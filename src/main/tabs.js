@@ -105,6 +105,13 @@ class Tabs {
     return { ok: true };
   }
 
+  /** A conversation added without showing it (a scheduled answer that is not saved). False when full. */
+  addBehind(conv) {
+    if (this.list.length >= this.max) return false;
+    this._add(conv).unread = true;
+    return true;
+  }
+
   /** Next or previous tab (dir = ±1), wrapping around. */
   cycle(dir) {
     if (this.list.length < 2) return this.active();

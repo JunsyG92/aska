@@ -1302,6 +1302,39 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     assert.match(remembered.args[remembered.args.indexOf('--append-system-prompt') + 1], /remember[\s\S]*Réponds en une phrase/);
     assert.ok(!remembered.args.includes('--resume'), 'the bot changed: its session starts again');
 
+    // ---------- scheduled requests: read-only whatever the bot may do, in a conversation of its own ----------
+    const projJson = fs.readFileSync(path.join(projBot, 'bot.json'), 'utf8');
+    fs.writeFileSync(path.join(projBot, 'bot.json'), JSON.stringify({
+      ...JSON.parse(projJson), mode: 'edit', maxMode: 'edit', allow: ['git push'], remote: 'auto',
+      schedules: [{ id: 'rappel', when: 'every 30m', prompt: 'Rappelle-moi de faire une pause' }, { id: 'eteint', when: 'every 30m', prompt: 'Jamais', enabled: false }],
+    }), { mode: 0o600 });
+    // As if it had been seen 40 minutes ago: due at the first check (5 seconds after the bots are read).
+    fs.writeFileSync(P.schedules, JSON.stringify({ 'projet/rappel': { when: 'every 30m', from: new Date(Date.now() - 40 * 60000).toISOString() } }), { mode: 0o600 });
+    const schedFrom = calls().length;
+    const schedTabs = await page.locator('.tab').count();
+    const schedTurns = await turns();
+    await app.evaluate(({ app }) => app.emit('second-instance', {}, ['--reload']));
+    let scheduledConv = null;
+    for (let i = 0; i < 150 && !scheduledConv; i++) {
+      await page.waitForTimeout(200);
+      scheduledConv = (await page.evaluate(() => window.aska.listConversations())).find((c) => c.title.startsWith('Rappelle-moi de faire une pause')) || null;
+    }
+    assert.ok(scheduledConv, 'saved as a conversation');
+    const schedCalls = calls().slice(schedFrom).filter((c) => /pause|Jamais/.test(c.stdin || ''));
+    assert.equal(schedCalls.length, 1, 'once, and not the one turned off');
+    assert.ok(schedCalls[0].args.includes('plan'), 'read-only, whatever the bot may do');
+    assert.ok(!schedCalls[0].args.includes('--allowedTools'), 'none of its commands');
+    assert.match(schedCalls[0].args[schedCalls[0].args.indexOf('--append-system-prompt') + 1], /You work on the project/);
+    assert.ok(samePath(schedCalls[0].cwd, fs.realpathSync(botProject)), 'in the folder of the bot');
+    assert.equal(await page.locator('.tab').count(), schedTabs, 'the tabs do not move');
+    assert.equal(await turns(), schedTurns, 'nor the conversation on screen');
+    const schedAudit = fs.readFileSync(P.audit, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.schedule);
+    assert.deepEqual(schedAudit.map((e) => [e.schedule, e.mode, e.conversation]), [['projet/rappel', 'read', scheduledConv.id]]);
+    fs.writeFileSync(path.join(projBot, 'bot.json'), projJson, { mode: 0o600 });
+    await app.evaluate(({ app }) => app.emit('second-instance', {}, ['--reload']));
+    await page.waitForTimeout(300);
+    assert.deepEqual(JSON.parse(fs.readFileSync(P.schedules, 'utf8')), {}, 'forgotten with its schedule');
+
     // ---------- tasks (engine, through the API until the view comes) ----------
     const gitIn = (dir, ...args) => require('child_process').spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
     const taskRoot = path.join(home, 'apps');

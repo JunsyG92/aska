@@ -639,8 +639,8 @@ function toggleWindow() {
 
 function refreshTray() {
   if (!tray) return;
-  const runs = tabs ? tabs.running() : [];
-  tray.update({ running: runs.length, agentLabels: runs.map((tab) => tab.run.label), visible: !!win && win.isVisible() });
+  const labels = [...(tabs ? tabs.running().map((tab) => tab.run.label) : []), ...(scheduler ? [...scheduler.running.values()].map((r) => r.label) : [])];
+  tray.update({ running: labels.length, agentLabels: labels, visible: !!win && win.isVisible() });
 }
 
 function setupTray() {
@@ -663,6 +663,7 @@ function setupTray() {
       // Cancels every running request, across all tabs.
       cancel: () => {
         for (const tab of tabs ? tabs.running() : []) tab.run.handle.cancel();
+        if (scheduler) scheduler.cancelAll();
         if (taskEngine) taskEngine.stopAll();
       },
       tasks: () => {
@@ -866,7 +867,7 @@ function startRun(req, loaded = []) {
   if (!tab) return { error: t('errors.tabNotFound') };
   if (tab.run) return { error: t('errors.tabBusy') };
   // The limit counts the subtasks of the tasks too (when the task module is loaded).
-  if (tabs.running().length + (taskEngine ? taskEngine.active : 0) >= MAX_RUNS) return { error: t('errors.tooManyRuns', { max: MAX_RUNS }) };
+  if (tabs.running().length + (taskEngine ? taskEngine.active : 0) + (scheduler ? scheduler.active : 0) >= MAX_RUNS) return { error: t('errors.tooManyRuns', { max: MAX_RUNS }) };
   const conv = tab.conv;
   const { agentId, mode, prompt, trust: trustChoice } = req;
   const agent = typeof agentId === 'string' && Object.hasOwn(agents, agentId) ? agents[agentId] : null;
@@ -1708,15 +1709,105 @@ function draftAgent() {
 }
 
 // A bot answering in a tab: it can be neither deleted nor turned off.
-const botBusy = (id) => tabs.list.some((x) => x.run && x.run.botId === id);
+const botBusy = (id) => tabs.list.some((x) => x.run && x.run.botId === id) || (!!scheduler && scheduler.busy(id));
 // A bot a task still needs: one of its subtasks running, queued or waiting to start.
 const botInTask = (id) =>
   !!taskEngine && taskEngine.list().some((task) => task.subtasks.some((s) => !s.botDir && s.botId === id && ['pending', 'queued', 'running'].includes(s.status)));
+
+// ---------- scheduled requests of the bots ----------
+
+const scheduledItems = () => Object.values(bots).flatMap((bot) => bot.schedules.filter((s) => s.enabled).map((schedule) => ({ bot, schedule })));
+
+// Started, or stopped, as the bots have schedules or not (nothing is loaded without any).
+function syncSchedules() {
+  if (!scheduler) {
+    if (!scheduledItems().length) return;
+    const { Scheduler } = require('./schedules');
+    scheduler = new Scheduler({
+      file: P.schedules,
+      items: scheduledItems,
+      run: runScheduled,
+      room: () => MAX_RUNS - tabs.running().length - (taskEngine ? taskEngine.active : 0) - scheduler.active,
+    });
+  }
+  scheduler.arm();
+}
+
+// A request of a bot at a set time, nobody there to answer a question: always
+// read-only, without any of its allowed commands, in a folder that needs no
+// approval. It makes a conversation of its own, with the failure if it fails.
+function runScheduled({ bot, schedule }) {
+  const agent = agents[bot.agent];
+  const startedAt = new Date().toISOString();
+  const key = `${bot.id}/${schedule.id}`;
+  const folder = schedule.cwd || bot.cwd || P.workspace;
+  const conv = store.create(folder);
+  conv.scheduled = { bot: bot.id, id: schedule.id };
+  const turn = { agent: bot.agent, label: agent ? agent.label : bot.agent, model: null, mode: 'read', prompt: schedule.prompt, answer: '', status: 'running', ts: startedAt, bot: bot.id, botLabel: bot.label };
+  conv.turns.push(turn);
+
+  const finish = (res, { inv = null, cwd = folder, error = null } = {}) => {
+    const ok = !error && res.ok;
+    turn.status = ok ? 'ok' : res.reason === 'cancel' ? 'cancel' : 'error';
+    turn.durationMs = res.durationMs || 0;
+    if (turn.status === 'error') {
+      const text = error || { timeout: t('errors.timeout', { sec: cfg.timeoutSec }), overflow: t('errors.overflow'), 'spawn-error': t('errors.spawnError', { error: res.error }) }[res.reason] || t('errors.exitCode', { code: res.code });
+      turn.notice = { kind: 'error', text: [text, (res.stderrTail || '').slice(-1500)].filter(Boolean).join('\n\n') };
+    }
+    // Conversations are not saved: the answer goes to a tab, or it would be lost.
+    if (cfg.savePrompts) store.save(conv);
+    else tabs.addBehind(conv);
+    sec.appendAudit(P.audit, {
+      ts: startedAt, schedule: key, agent: bot.agent, bot: bot.id, mode: 'read', cwd,
+      bin: agent ? agent.binPath : undefined, argv: inv ? inv.logArgv : undefined, conversation: conv.id, model: turn.model,
+      prompt: cfg.savePrompts ? schedule.prompt : undefined, result: res.reason, code: res.code ?? null, durationMs: res.durationMs || 0,
+    });
+    if (taskEngine) taskEngine.pump(); // a place for a waiting subtask
+    setImmediate(pushTabs); // once it no longer counts as running
+  };
+  const refused = (error) => {
+    finish({ ok: false, reason: 'refused' }, { error });
+    return { cancel() {}, done: Promise.resolve() };
+  };
+
+  if (!agent || !agent.binPath) return refused(t('errors.agentUnavailable', { agent: bot.agent, error: agent ? agent.binError : '' }));
+  const dir = sec.checkWorkdir(folder, 'read');
+  if (dir.error) return refused(dir.error);
+  // A CLI that must vouch for the folder's content (Cursor): only where it was already approved.
+  if (agent.trustFlag && dir.path !== fsRealWorkspace() && !trust.isTrusted(dir.path)) return refused(t('schedules.notTrusted', { path: tilde(dir.path), agent: agent.label }));
+  conv.cwd = dir.path;
+  const { excess, canPass } = commandFit(agent);
+  turn.model = modelOf(agent, bot);
+  // The bot's detailed notes whose topic the request names, as in a tab.
+  const topics = topicsIn(bot, [schedule.prompt]);
+  if (topics.length) turn.topics = topics.map((x) => x.name);
+  const notes = src.buildSourcesBlock(topicDocs(topics), src.budgetFor(agent));
+  let inv;
+  try {
+    inv = invocationFor({ agent, mode: 'read', prompt: schedule.prompt, turns: [], bot, model: turn.model, excess, canPass, allow: [], withDocs: notes ? (body) => src.withSources(notes, body) : null });
+  } catch (e) {
+    return refused(e.message);
+  }
+  let streamError = null;
+  const handle = launchAgent(
+    agent,
+    inv.argv,
+    { cwd: dir.path, stdin: inv.stdin, output: agent.output, timeoutMs: cfg.timeoutSec * 1000, maxBytes: cfg.maxOutputKb * 1024 },
+    (ev) => {
+      if (ev.type === 'text' && turn.answer.length < MAX_ANSWER) turn.answer += ev.text;
+      else if (ev.type === 'meta' && ev.model) turn.model = ev.model;
+      else if (ev.type === 'error') streamError = ev.text;
+    }
+  );
+  setImmediate(refreshTray);
+  return { cancel: () => handle.cancel(), done: handle.done.then((res) => finish(res, { inv, cwd: dir.path, error: streamError })) };
+}
 
 // ---------- tasks (several bots at once, each in its worktree) ----------
 // Loaded on first use only: Aska starts and runs as before for whoever never opens them.
 
 let taskEngine = null;
+let scheduler = null; // requests of the bots at a set time, once a bot has some
 let onTaskDone = null; // set with the tasks' IPC (a next wave)
 const waving = new Set(); // tasks whose next wave is being written
 
@@ -1731,7 +1822,7 @@ function tasksModule() {
     gitBin: git.path,
     worktreesDir: P.worktrees,
     launch: launchSubtask,
-    busy: () => tabs.running().length,
+    busy: () => tabs.running().length + (scheduler ? scheduler.active : 0),
     max: MAX_RUNS,
     onUpdate: (task) => {
       if (win && !win.isDestroyed()) win.webContents.send('aska:task', publicTask(task));
@@ -2178,6 +2269,7 @@ function reloadBots() {
   pushTabs();
   // A bot's shortcut added, changed or removed (settings, files): registered again.
   if (app.isReady() && shortcutKey() !== botShortcuts) registerShortcut();
+  syncSchedules();
 }
 
 // ---------- lifecycle ----------
@@ -2274,6 +2366,7 @@ if (process.platform === 'win32' && wants('--install-shortcuts')) {
       loadEverything();
       registerShortcut();
       setupTray();
+      syncSchedules();
     } else {
       toggleWindow();
     }
@@ -2308,6 +2401,7 @@ if (process.platform === 'win32' && wants('--install-shortcuts')) {
     registerShortcut();
     createWindow();
     setupTray();
+    syncSchedules();
     win.webContents.once('did-finish-load', () => {
       if (wants('--selection')) askAboutSelection();
       else if (botArg(argv)) openBot(botArg(argv));
@@ -2323,6 +2417,7 @@ if (process.platform === 'win32' && wants('--install-shortcuts')) {
   app.on('before-quit', () => {
     quitting = true;
     for (const t of tabs ? tabs.running() : []) t.run.handle.cancel();
+    if (scheduler) scheduler.stop();
     if (taskEngine) taskEngine.stopAll();
   });
   app.on('will-quit', () => {

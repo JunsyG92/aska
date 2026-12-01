@@ -163,6 +163,7 @@ function loadBot(dir, id, { agents, allowAutoMode, home }, warn) {
     starters: [],
     autoCopy: false,
     shortcut: null, // global shortcut that opens Aska on this bot ("Control+Alt+T")
+    schedules: [], // requests sent at a set time, read-only (see schedules.js)
     avatar: {},
     soul: '',
     memory: '',
@@ -237,6 +238,12 @@ function loadBot(dir, id, { agents, allowAutoMode, home }, warn) {
     const accel = normalizeAccelerator(u.shortcut);
     if (accel) bot.shortcut = accel;
     else bad('shortcut');
+  }
+  if (u.schedules !== undefined) {
+    // They only read: a folder is checked as for a reading request.
+    const r = require('./schedules').cleanSchedules(u.schedules, { checkDir: (d) => checkWorkdir(d, 'read', home) });
+    bot.schedules = r.schedules;
+    for (const error of r.errors) warn('badSchedule', { error });
   }
   if (u.memory === false) bot.memoryOn = false;
   else if (u.memory !== undefined && u.memory !== true) bad('memory');
