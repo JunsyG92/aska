@@ -12,16 +12,17 @@ const ICONS = { idle: 'tray.png', running: 'tray-running.png' };
 /**
  * What the icon shows for a given state.
  * `running`: number of requests in progress (all tabs); `agentLabels`: their agents.
- * The tooltip only names the agents, never the text of the requests.
+ * `toSee`: scheduled answers not opened yet. The tooltip only names the agents, never the text of the requests.
  */
-function trayModel({ running = 0, agentLabels = [], visible = false } = {}) {
+function trayModel({ running = 0, agentLabels = [], visible = false, toSee = 0 } = {}) {
   const count = Number(running) || 0;
   const agents = [...new Set(agentLabels.filter(Boolean))].join(', ') || t('tray.agent');
   return {
     icon: count ? 'running' : 'idle',
-    tooltip: count ? t('tray.running', { count, agents }) : t('tray.idle'),
+    tooltip: [count ? t('tray.running', { count, agents }) : t('tray.idle'), toSee ? t('tray.toSee', { count: toSee }) : null].filter(Boolean).join(' · '),
     items: [
       { id: 'toggle', label: t(visible ? 'tray.hide' : 'tray.show'), enabled: true },
+      ...(toSee ? [{ id: 'inbox', label: t('tray.toSee', { count: toSee }), enabled: true }] : []),
       { type: 'separator' },
       // Opens a new tab: allowed even while a request is running.
       { id: 'new', label: t('tray.newConversation'), enabled: true },
@@ -36,7 +37,7 @@ function trayModel({ running = 0, agentLabels = [], visible = false } = {}) {
 
 /**
  * Creates the icon. `electron` provides { Tray, Menu, nativeImage }; `actions`
- * maps each menu entry (toggle, new, cancel, tasks, settings, quit) to a function.
+ * maps each menu entry (toggle, inbox, new, cancel, tasks, settings, quit) to a function.
  */
 function createTray(electron, actions, iconDir = ICON_DIR) {
   const { Tray, Menu, nativeImage } = electron;

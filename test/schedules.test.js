@@ -206,3 +206,56 @@ test('scheduler: changed, turned off then on, or removed: starts over', () => {
   fs.writeFileSync(file, '[1', { mode: 0o600 });
   assert.deepEqual(new Scheduler({ file, items: () => [], run: () => {} }).state, {});
 });
+
+// ---------- ticket 25: answers to see, facts proposed ----------
+
+const { takeFacts, factsInstruction } = require('../src/main/schedules');
+const { ConversationStore } = require('../src/main/conversations');
+const { trayModel } = require('../src/main/tray');
+
+test('scheduled answers: the facts proposed are taken out of the answer', () => {
+  assert.match(factsInstruction(), /\{"remember": \["<a short fact>", ...\]\}, 3 at most/);
+  assert.deepEqual(takeFacts('Pause à 10 h 30.\n\n{"remember": ["Flo boit\\n du thé", "Flo boit du thé", 4, "b", "c", "d"]}'), { answer: 'Pause à 10 h 30.', facts: ['Flo boit du thé', 'b', 'c'] });
+  assert.deepEqual(takeFacts('Voilà.\n```json\n{"remember": ["a"]}\n```\n'), { answer: 'Voilà.', facts: ['a'] });
+  // Anything else stays in the answer.
+  for (const s of ['Rien.', '', 'Le champ "remember" existe.', '{"remember": ["a"]} et la suite', '{"remember": ["a"], "status": "done"}', '{"remember": "a"}', '{"remember": [']) {
+    assert.deepEqual(takeFacts(s), { answer: s, facts: [] }, s);
+  }
+});
+
+test('scheduled answers: to see until opened, the latest ones kept, the date unchanged', () => {
+  const store = new ConversationStore(tmp());
+  const add = (prompt, { status = 'ok', scheduled = { bot: 'coach', id: 'pause' }, unread = true, turns = 1 } = {}) => {
+    const c = store.create('/x');
+    if (scheduled) c.scheduled = scheduled;
+    if (unread) c.unread = true;
+    for (let i = 0; i < turns; i++) c.turns.push({ prompt, agent: 'claude', label: 'Claude', answer: 'a', status });
+    store.save(c);
+    return c;
+  };
+  const mine = add('la mienne', { scheduled: null });
+  const ok = add('rappel');
+  add('panne', { status: 'error' });
+  const by = (title) => store.list().find((c) => c.title === title);
+  assert.deepEqual([by('la mienne').toSee, by('rappel').toSee, by('rappel').failed, by('panne').failed, by('rappel').scheduled], [false, true, false, true, 'coach/pause']);
+  const date = by('rappel').updatedAt;
+  delete ok.unread;
+  store.keep(ok);
+  assert.deepEqual([by('rappel').toSee, by('rappel').updatedAt], [false, date]);
+  // Only the latest ones of a schedule; never the user's, nor one that was answered.
+  const answered = add('répondue', { turns: 2 });
+  for (let i = 0; i < 14; i++) add('r' + i);
+  add('autre', { scheduled: { bot: 'coach', id: 'autre' } });
+  store.pruneScheduled('coach/pause');
+  const left = store.list();
+  assert.equal(left.filter((c) => c.scheduled === 'coach/pause' && c.turns === 1).length, 10);
+  assert.ok(store.exists(mine.id) && store.exists(answered.id) && by('autre'));
+  assert.equal(store.exists('../x'), false);
+});
+
+test('tray: scheduled answers to see', () => {
+  const m = trayModel({ toSee: 2 });
+  assert.equal(m.tooltip, 'Aska · 2 scheduled answers to see');
+  assert.equal(m.items[1].id, 'inbox');
+  assert.ok(!trayModel({}).items.some((i) => i.id === 'inbox'));
+});

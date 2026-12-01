@@ -80,6 +80,7 @@ contextBridge.exposeInMainWorld('aska', {
   dismissWave: (id) => ipcRenderer.invoke('aska:task-wave-dismiss', id),
   openTaskPr: (id, n) => ipcRenderer.invoke('aska:task-pr', { id, n }),
   rememberFromTask: (id, n, i) => ipcRenderer.invoke('aska:task-remember', { id, n, i }),
+  rememberFromTurn: (id, ts, i) => ipcRenderer.invoke('aska:turn-remember', { id, ts, i }),
   pickTaskRoot: (from) => ipcRenderer.invoke('aska:task-pick-root', from),
   onRunEvent: on('aska:run-event'),
   onShown: on('aska:shown'),
@@ -91,6 +92,8 @@ contextBridge.exposeInMainWorld('aska', {
   onSelection: on('aska:selection'),
   onOpenBot: on('aska:open-bot'),
   onUnread: on('aska:unread'),
+  onInbox: on('aska:inbox'),
+  onOpenInbox: on('aska:open-inbox'),
   onTabs: on('aska:tabs'),
   onTask: on('aska:task'),
 });

@@ -37,6 +37,8 @@ function previewOf(turns) {
 }
 
 /** Conversation list entry (without the turns themselves). */
+const scheduleOf = (c) => (c.scheduled && typeof c.scheduled.bot === 'string' && typeof c.scheduled.id === 'string' ? `${c.scheduled.bot}/${c.scheduled.id}` : null);
+
 function summaryOf(c) {
   return {
     id: c.id,
@@ -47,6 +49,10 @@ function summaryOf(c) {
     agentIds: [...new Set(c.turns.map((t) => t.agent))],
     cwd: typeof c.cwd === 'string' ? c.cwd : null,
     preview: previewOf(c.turns),
+    // Made by a schedule of a bot ("bot/id"), and not opened yet.
+    scheduled: scheduleOf(c),
+    toSee: !!scheduleOf(c) && c.unread === true,
+    failed: !!scheduleOf(c) && c.turns[c.turns.length - 1].status === 'error',
   };
 }
 
@@ -80,6 +86,29 @@ class ConversationStore {
       this.remember(`${conv.id}.json`, file, summaryOf(conv));
       this.prune();
     } catch { /* history must never block an answer */ }
+  }
+
+  exists(id) {
+    return validId(id) && fs.existsSync(this.file(id));
+  }
+
+  /** Saves a change that is not a message (read, a fact remembered): its date stays. */
+  keep(conv) {
+    if (!this.persist) return;
+    try {
+      const file = this.file(conv.id);
+      if (!fs.existsSync(file)) return;
+      writePrivate(file, JSON.stringify(conv));
+      this.remember(`${conv.id}.json`, file, summaryOf(conv));
+    } catch { /* at worst, it is marked again */ }
+  }
+
+  /**
+   * Conversations of a schedule: only the latest ones stay, or a frequent one
+   * would push the user's own out of the history. One the user answered is theirs.
+   */
+  pruneScheduled(key, max = 10) {
+    for (const c of this.list().filter((x) => x.scheduled === key && x.turns === 1).slice(max)) this.delete(c.id);
   }
 
   load(id) {

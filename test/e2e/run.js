@@ -1306,14 +1306,19 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     const projJson = fs.readFileSync(path.join(projBot, 'bot.json'), 'utf8');
     fs.writeFileSync(path.join(projBot, 'bot.json'), JSON.stringify({
       ...JSON.parse(projJson), mode: 'edit', maxMode: 'edit', allow: ['git push'], remote: 'auto',
-      schedules: [{ id: 'rappel', when: 'every 30m', prompt: 'Rappelle-moi de faire une pause' }, { id: 'eteint', when: 'every 30m', prompt: 'Jamais', enabled: false }],
+      schedules: [{ id: 'rappel', when: 'every 30m', prompt: 'Rappelle-moi de faire une pause [fait]' }, { id: 'panne', when: 'every 30m', prompt: 'Dossier absent', cwd: path.join(home, 'parti') }, { id: 'eteint', when: 'every 30m', prompt: 'Jamais', enabled: false }],
     }), { mode: 0o600 });
     // As if it had been seen 40 minutes ago: due at the first check (5 seconds after the bots are read).
-    fs.writeFileSync(P.schedules, JSON.stringify({ 'projet/rappel': { when: 'every 30m', from: new Date(Date.now() - 40 * 60000).toISOString() } }), { mode: 0o600 });
+    const fortyAgo = { when: 'every 30m', from: new Date(Date.now() - 40 * 60000).toISOString() };
+    fs.writeFileSync(P.schedules, JSON.stringify({ 'projet/rappel': fortyAgo, 'projet/panne': fortyAgo }), { mode: 0o600 });
+    fs.mkdirSync(path.join(home, 'parti')); // there when the bot is read, gone when it runs
+    const schedNotes = notifications().length;
     const schedFrom = calls().length;
     const schedTabs = await page.locator('.tab').count();
     const schedTurns = await turns();
     await app.evaluate(({ app }) => app.emit('second-instance', {}, ['--reload']));
+    fs.rmdirSync(path.join(home, 'parti'));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide()); // out of sight: notified
     let scheduledConv = null;
     for (let i = 0; i < 150 && !scheduledConv; i++) {
       await page.waitForTimeout(200);
@@ -1329,7 +1334,51 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     assert.equal(await page.locator('.tab').count(), schedTabs, 'the tabs do not move');
     assert.equal(await turns(), schedTurns, 'nor the conversation on screen');
     const schedAudit = fs.readFileSync(P.audit, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.schedule);
-    assert.deepEqual(schedAudit.map((e) => [e.schedule, e.mode, e.conversation]), [['projet/rappel', 'read', scheduledConv.id]]);
+    assert.deepEqual(schedAudit.map((e) => [e.schedule, e.mode, e.result]).sort(), [['projet/panne', 'read', 'refused'], ['projet/rappel', 'read', 'exit']]);
+    assert.equal(schedAudit.find((e) => e.schedule === 'projet/rappel').conversation, scheduledConv.id);
+    // To see: notified, counted, first in the history, the failure said.
+    assert.deepEqual(notifications().slice(schedNotes).map((x) => x.title).sort(), ['Projet : échec', 'Projet a répondu']);
+    await app.evaluate(({ app }) => app.emit('second-instance', {}, ['--toggle']));
+    await waitVisible(true);
+    await page.waitForFunction(() => document.getElementById('hist-btn').dataset.count === '2');
+    assert.equal(JSON.parse(fs.readFileSync(P.inbox, 'utf8')).length, 2);
+    await page.click('#hist-btn');
+    await page.waitForSelector('.hist-item.to-see');
+    assert.equal(await page.locator('.hist-group').first().textContent(), 'À voir');
+    assert.equal(await page.locator('.hist-item.to-see').count(), 2);
+    assert.match(await page.textContent('.hist-item.failed'), /Dossier absent[\s\S]*Échec/);
+    await page.waitForTimeout(300);
+    await shot('24-inbox-light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForTimeout(150);
+    await shot('24-inbox-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    // Opened: seen. Its proposed fact is kept only on the click, once.
+    await page.click(`.hist-item[data-id="${scheduledConv.id}"]`);
+    await page.waitForSelector('.facts [data-action="remember"]');
+    await page.waitForFunction(() => document.getElementById('hist-btn').dataset.count === '1');
+    assert.match(await page.textContent('.turn .q'), /^Rappelle-moi de faire une pause \[fait\]$/, 'the request as written');
+    assert.ok(!(await page.textContent('.turn .output')).includes('"remember"'), 'the facts are not in the answer');
+    const projMem = path.join(projBot, 'MEMORY.md');
+    const projMemBefore = fs.readFileSync(projMem, 'utf8');
+    assert.ok(!projMemBefore.includes('La pause est à'), 'nothing written without the click');
+    await shot('25-scheduled-facts-light');
+    await page.click('.facts [data-action="remember"]');
+    await page.waitForSelector('.facts .tk-remembered');
+    assert.match(fs.readFileSync(projMem, 'utf8').slice(projMemBefore.length), /^- \d{4}-\d{2}-\d{2} : La pause est à 10 h 30\n$/);
+    const turnTs = (await page.evaluate(() => window.aska.getState())).conversation.turns[0].ts;
+    assert.match((await page.evaluate(([id, ts]) => window.aska.rememberFromTurn(id, ts, 0), [scheduledConv.id, turnTs])).error, /déjà retenu/);
+    await page.click('#hist-btn');
+    await page.click('.hist-item.failed');
+    await page.waitForSelector('.turn .notice');
+    assert.match(await page.textContent('.turn .notice'), /Dossier introuvable/);
+    await page.waitForFunction(() => document.getElementById('hist-btn').dataset.count === undefined);
+    assert.deepEqual(JSON.parse(fs.readFileSync(P.inbox, 'utf8')), [], 'all seen');
+    for (let i = 0; i < 2 && (await page.locator('.tab').count()) > schedTabs; i++) {
+      const n = await page.locator('.tab').count();
+      await page.keyboard.press('Control+w');
+      await page.waitForFunction((k) => document.querySelectorAll('.tab').length < k, n);
+    }
     fs.writeFileSync(path.join(projBot, 'bot.json'), projJson, { mode: 0o600 });
     await app.evaluate(({ app }) => app.emit('second-instance', {}, ['--reload']));
     await page.waitForTimeout(300);

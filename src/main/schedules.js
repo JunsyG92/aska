@@ -6,6 +6,7 @@
 
 const path = require('path');
 const { readOwnedJson, writePrivate } = require('./security');
+const { cleanFacts } = require('./bots');
 const { t } = require('../i18n');
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -104,6 +105,38 @@ function cleanSchedules(list, { checkDir }) {
     schedules.push({ id, when: spec.text, spec, prompt, cwd, enabled: s.enabled !== false });
   }
   return { schedules, errors };
+}
+
+const FACTS_MAX = 3;
+
+/** Asked of a bot with a memory: the facts worth keeping (the user decides). */
+function factsInstruction() {
+  return [
+    'Nobody is there to answer a question: give your answer as it is.',
+    `Only if you learned something lasting and useful for next time, end with ONE JSON object alone on the last line (no code fence): {"remember": ["<a short fact>", ...]}, ${FACTS_MAX} at most. Usually, leave it out. The user decides whether they are kept; never a secret.`,
+  ].join('\n');
+}
+
+/** The answer without the facts that end it, and these facts: { answer, facts }. */
+function takeFacts(answer) {
+  const s = String(answer || '');
+  const none = { answer: s, facts: [] };
+  const at = s.lastIndexOf('"remember"');
+  const start = at === -1 ? -1 : s.lastIndexOf('{', at);
+  const end = s.lastIndexOf('}');
+  if (start === -1 || end < at) return none;
+  const after = s.slice(end + 1).trim();
+  if (after && after !== '```') return none;
+  let j;
+  try {
+    j = JSON.parse(s.slice(start, end + 1));
+  } catch {
+    return none;
+  }
+  if (!j || !Array.isArray(j.remember) || Object.keys(j).length !== 1) return none;
+  let head = s.slice(0, start).trimEnd();
+  for (const fence of ['```json', '```']) if (head.endsWith(fence)) head = head.slice(0, -fence.length).trimEnd();
+  return { answer: head, facts: cleanFacts(j.remember, FACTS_MAX) };
 }
 
 class Scheduler {
@@ -236,4 +269,4 @@ class Scheduler {
   }
 }
 
-module.exports = { parseWhen, lastDue, nextDue, cleanSchedules, Scheduler, MIN_EVERY, MAX_PER_BOT, PROMPT_MAX, CATCH_UP_MS };
+module.exports = { parseWhen, lastDue, nextDue, cleanSchedules, Scheduler, factsInstruction, takeFacts, MIN_EVERY, MAX_PER_BOT, PROMPT_MAX, CATCH_UP_MS };

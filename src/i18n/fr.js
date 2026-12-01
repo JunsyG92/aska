@@ -114,6 +114,7 @@ module.exports = {
   tray: {
     unavailable: 'Icône de la barre système indisponible : {error}',
     idle: 'Aska',
+    toSee: { one: '{count} réponse programmée à voir', other: '{count} réponses programmées à voir' },
     running: {
       one: 'Aska : {agents} en cours…',
       other: 'Aska : {count} demandes en cours ({agents})',
@@ -856,6 +857,9 @@ module.exports = {
       waveNothing: 'Pas de nouvelle vague : l’objectif est atteint',
     },
     history: {
+      toSee: 'À voir',
+      toSeeCount: { one: '{count} réponse programmée à voir', other: '{count} réponses programmées à voir' },
+      failed: 'Échec',
       older: 'Plus ancien',
       today: "Aujourd'hui",
       yesterday: 'Hier',
