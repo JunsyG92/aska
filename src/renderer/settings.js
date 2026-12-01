@@ -347,7 +347,7 @@
       drawNow(b);
     });
     line.append(wish);
-    if (drawing.busy) line.append(el('span', 'set-unit', t('settings.bots.drawing', { agent: b.agentLabel })));
+    if (drawing.busy) line.append(el('span', 'set-unit', t('settings.bots.drawing', { agent: b.runsOn })));
     else line.append(act(t(drawing.proposal ? 'settings.bots.drawAgain' : 'settings.bots.drawStart'), () => drawNow(b), 'draw-start'));
     line.append(act(t('settings.cancel'), stopDrawing, 'draw-cancel'));
     box.append(line);
@@ -771,7 +771,7 @@
       section(
         d.label || b.id,
         onRow,
-        wide(field(t('settings.bots.avatar'), avatarStack, { error: errs.avatar, hint: mineDrawing ? t('settings.bots.drawHint', { agent: b.agentLabel }) : undefined })),
+        wide(field(t('settings.bots.avatar'), avatarStack, { error: errs.avatar, hint: mineDrawing ? t('settings.bots.drawHint', { agent: b.runsOn }) : undefined })),
         field(t('settings.bots.name'), name, { error: errs.label }),
         field(t('settings.bots.description'), description, { error: errs.description }),
         field(t('settings.bots.color'), colorBox, { error: errs.color }),
@@ -787,7 +787,7 @@
         field(t('settings.bots.autoCopy'), toggle(d.autoCopy, (v) => { d.autoCopy = v; }), { hint: t('settings.bots.autoCopyHint'), error: errs.autoCopy }),
         field(t('settings.bots.memoryOn'), toggle(d.memoryOn, (v) => { d.memoryOn = v; render(); }), { hint: t(d.memoryOn ? 'settings.bots.memoryOnHint' : 'settings.bots.memoryOffHint'), error: errs.memoryOn }),
         ...(d.memoryOn ? [wide(field(t('settings.bots.memory'), memoryBox, { hint: t('settings.bots.memoryHint'), error: errs.memory }))] : []),
-        field(t('settings.bots.filesHint'), filesBox),
+        field(t('settings.bots.filesHint'), filesBox, { hint: b.fallbackFor ? t('settings.bots.fallback', { agent: b.fallbackFor, current: b.runsOn }) : undefined }),
         field(t('settings.bots.exportLabel'), exportBox, { hint: t('settings.bots.exportHint') }),
         field('', removeButton)
       ),

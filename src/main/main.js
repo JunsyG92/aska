@@ -12,7 +12,7 @@ const { discoverModels } = require('./models');
 const src = require('./sources');
 const { shouldNotify, notificationContent, createNotifier } = require('./notify');
 const { Tabs } = require('./tabs');
-const { drawPrompt, parseDrawing, svgUrl, keepDrawing, WISH_MAX, exportBot, parseBotFile, writeImported, BOT_FILE_MAX, MAKER_ID, botSheets, isRemote, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, topicsIn, topicDocs, exportMemory, loadBots, saveBot, createBot, deleteBot, draftPrompt, parseDraft, DESCRIPTION_MAX, seedBots, systemText, fingerprint, invocationFor, importAvatar, clearAvatar } = require('./bots');
+const { ownOf, drawPrompt, parseDrawing, svgUrl, keepDrawing, WISH_MAX, exportBot, parseBotFile, writeImported, BOT_FILE_MAX, MAKER_ID, botSheets, isRemote, addMemoryEntry, compactPrompt, parseCompact, replaceMemory, undoMemory, topicsIn, topicDocs, exportMemory, loadBots, saveBot, createBot, deleteBot, draftPrompt, parseDraft, DESCRIPTION_MAX, seedBots, systemText, fingerprint, invocationFor, importAvatar, clearAvatar } = require('./bots');
 const sec = require('./security');
 const { runAgent } = require('./runner');
 const { resolveLaunch, buildCommand, extendedPath, commandLineExcess } = require('./launch');
@@ -367,7 +367,7 @@ function publicState() {
     allowAutoMode: cfg.allowAutoMode,
     commands: Object.values(cfg.commands || {}),
     // Public fields only: the personality stays in the main process.
-    bots: Object.values(bots).map((b) => ({ id: b.id, label: b.label, description: b.description, color: b.color, agent: b.agent, model: b.model, mode: b.mode, maxMode: b.maxMode, avatar: b.avatar, image: b.image, cwd: b.cwd, starters: b.starters, autoCopy: b.autoCopy })),
+    bots: Object.values(bots).map((b) => ({ id: b.id, label: b.label, description: b.description, color: b.color, agent: b.agent, fallbackFor: b.fallbackFor, model: b.model, mode: b.mode, maxMode: b.maxMode, avatar: b.avatar, image: b.image, cwd: b.cwd, starters: b.starters, autoCopy: b.autoCopy })),
     cwd: tilde(cwd),
     cwdIsScratch: cwd === P.workspace,
     shortcut: shortcutOk ? cfg.shortcut : null,
@@ -1779,8 +1779,9 @@ function registerIpc() {
 // The settings' Bots tab: every editable field, the personality included (it
 // only leaves the main process here, when the settings ask for it).
 function botsList() {
-  return Object.values(bots).map((b) => {
-    const a = agents[b.agent];
+  return Object.values(bots).map((loaded) => {
+    const b = ownOf(loaded);
+    const a = agents[b.agent] || agents[loaded.agent];
     return {
       id: b.id,
       label: b.label,
@@ -1791,6 +1792,8 @@ function botsList() {
       maxMode: b.maxMode,
       agent: b.agent,
       agentLabel: a ? a.label : b.agent,
+      runsOn: agents[loaded.agent] ? agents[loaded.agent].label : loaded.agent, // its fallback agent, when its own is missing
+      fallbackFor: b.fallbackFor,
       models: a ? [...new Set([...(a.models || []), ...(extraModels[a.id] || [])])] : [],
       modes: MODE_ORDER.filter((m) => a && a.modes[m] && m !== 'auto'),
       // Ceilings the settings offer: auto only when the config allows it.
@@ -2043,6 +2046,9 @@ function launchSubtask(task, s) {
   // The worktree is Aska's own folder (as the scratch space): writing there needs no other approval.
   const dir = sec.checkWorkdir(s.worktree, s.mode, os.homedir(), [fs.realpathSync(s.worktree)]);
   if (dir.error) return { error: dir.error };
+  // Its agent went missing since the approval: the fallback gets neither commands nor the autonomous mode.
+  const allow = bot.fallbackFor ? [] : s.allow;
+  const mode = bot.fallbackFor && s.mode === 'auto' ? 'edit' : s.mode;
   const { excess, canPass } = commandFit(agent);
   const model = modelOf(agent, bot);
   // Its instruction, then how to report (read when it ends, see tasks/report.js).
@@ -2050,7 +2056,7 @@ function launchSubtask(task, s) {
   // The bot's detailed notes whose topic the subtask's instruction names.
   const notes = src.buildSourcesBlock(topicDocs(topicsIn(bot, [s.prompt])), src.budgetFor(agent));
   const withDocs = notes ? (body) => src.withSources(notes, body) : null;
-  const inv = invocationFor({ agent, mode: s.mode, prompt, turns: [], bot, model, excess, canPass, allow: s.allow, withDocs });
+  const inv = invocationFor({ agent, mode, prompt, turns: [], bot, model, excess, canPass, allow, withDocs });
   let answer = '';
   const startedAt = new Date().toISOString();
   // The journal of the subtask, shown live in the Tasks view (saved when it ends).
@@ -2080,11 +2086,11 @@ function launchSubtask(task, s) {
         subtask: s.n,
         agent: agent.id,
         bot: bot.id,
-        mode: s.mode,
+        mode,
         cwd: dir.path,
         bin: agent.binPath,
         argv: inv.logArgv,
-        remote: s.allow.filter(isRemote).length ? s.allow.filter(isRemote) : undefined,
+        remote: allow.filter(isRemote).length ? allow.filter(isRemote) : undefined,
         prompt: cfg.savePrompts ? s.prompt : undefined,
         result: res.reason,
         code: res.code ?? null,

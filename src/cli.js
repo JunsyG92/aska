@@ -33,10 +33,10 @@ function agentReport(cfg, env = process.env) {
   const envPath = extendedPath({ env });
   return Object.values(agents).map((a) => {
     const r = resolveBinary(a.bin, { override: a.binOverride, envPath, avoid: a.avoidPath });
-    if (r.error) return { label: a.label, ok: false, detail: r.error, hint: a.install || null };
+    if (r.error) return { id: a.id, label: a.label, ok: false, detail: r.error, hint: a.install || null };
     const l = resolveLaunch(r.path, { envPath });
-    if (l.error) return { label: a.label, ok: false, detail: l.error, hint: null };
-    return { label: a.label, ok: true, detail: r.path, hint: null };
+    if (l.error) return { id: a.id, label: a.label, ok: false, detail: l.error, hint: null };
+    return { id: a.id, label: a.label, ok: true, detail: r.path, hint: null };
   });
 }
 
@@ -173,13 +173,15 @@ function helpText(stream = process.stdout, env = process.env) {
     '',
     s.bold(t('cli.agents')),
   );
+  const { agents } = resolveAgents(cfg.agents);
   for (const a of agentReport(cfg, env)) {
+    agents[a.id].binPath = a.ok ? a.detail : null; // a bot's fallback agent depends on it
     const mark = a.ok ? s.green('✓') : s.red('✗');
     lines.push(`  ${mark} ${s.bold(a.label.padEnd(9))} ${a.ok ? a.detail : s.dim(a.detail)}`);
     if (!a.ok && a.hint) lines.push(`    ${s.dim(t('cli.install', { hint: win && /\| ?bash/.test(a.hint) ? t('cli.seeCursor') : a.hint }))}`);
   }
   // Bots (~/.aska/bots), checked as at startup: their problems join the warnings.
-  const b = loadBots(P.bots, { agents: resolveAgents(cfg.agents).agents, allowAutoMode: cfg.allowAutoMode });
+  const b = loadBots(P.bots, { agents, allowAutoMode: cfg.allowAutoMode });
   warnings.push(...b.warnings);
   const bots = Object.values(b.bots);
   if (bots.length) {

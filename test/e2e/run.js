@@ -1467,6 +1467,45 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     await page.waitForTimeout(300);
     assert.deepEqual(JSON.parse(fs.readFileSync(P.schedules, 'utf8')), {}, 'forgotten with its schedule');
 
+    // ---------- a bot whose agent is not on this computer: its fallback agent ----------
+    const helpBot = path.join(P.bots, 'secours');
+    const helpJson = { agent: 'gone', fallbackAgent: 'codex', label: 'Secours', mode: 'edit', maxMode: 'auto', allow: ['git commit'], remote: 'auto' };
+    fs.mkdirSync(helpBot);
+    fs.writeFileSync(path.join(helpBot, 'bot.json'), JSON.stringify(helpJson), { mode: 0o600 });
+    fs.writeFileSync(path.join(helpBot, 'SOUL.md'), 'You help.', { mode: 0o600 });
+    await app.evaluate(({ app }) => app.emit('second-instance', {}, ['--reload']));
+    await page.waitForFunction(() => window.aska.getState().then((s) => s.bots.some((b) => b.id === 'secours')));
+    assert.ok((await page.evaluate(() => window.aska.getState())).warnings.some((w) => /gone est indisponible ici, Codex le remplace/.test(w)));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('aska:new-conversation'));
+    await page.waitForFunction(() => document.querySelectorAll('.turn').length === 0);
+    await page.waitForTimeout(200);
+    await send('@secours');
+    await page.waitForFunction(() => /gone est indisponible, Codex le remplace \(lecture et édition seulement/.test(document.getElementById('status').textContent));
+    assert.equal(await page.textContent('#agent-name'), 'Codex');
+    // Its ceiling is "edit", checked in the main process too.
+    await send('/mode read');
+    await send('Salut [echo]');
+    await settled('done');
+    const helpCall = calls().at(-1);
+    assert.match(helpCall.stdin, /^<bot name="Secours">/);
+    assert.ok(helpCall.args.includes('read-only'));
+    // The settings show what the files say, and a save keeps it.
+    await page.keyboard.press('Control+,');
+    await page.waitForSelector('#settings:not([hidden]) .set-section');
+    await page.click('.set-tab[data-page="bots"]');
+    await page.click('.set-bot[data-bot="secours"]');
+    assert.equal(await page.inputValue('[data-focus-key="bot-allow"]'), 'git commit');
+    assert.match(await page.textContent('#settings'), /gone est indisponible : Codex le remplace/);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#settings', { state: 'hidden' });
+    assert.ok((await page.evaluate(() => window.aska.saveBot('secours', { description: 'Aide' }))).bots);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(helpBot, 'bot.json'), 'utf8')), { ...helpJson, description: 'Aide' });
+    await send('@');
+    fs.rmSync(helpBot, { recursive: true });
+    await app.evaluate(({ app }) => app.emit('second-instance', {}, ['--reload']));
+    await page.waitForFunction(() => window.aska.getState().then((s) => !s.bots.some((b) => b.id === 'secours')));
+    await send('/agent claude');
+
     // ---------- tasks (engine, through the API until the view comes) ----------
     const gitIn = (dir, ...args) => require('child_process').spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
     const taskRoot = path.join(home, 'apps');

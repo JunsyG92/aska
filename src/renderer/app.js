@@ -340,6 +340,7 @@
       syncBotAvatar();
       $('bot-name').textContent = b.label;
       chip.title = t('botTitle', { bot: b.label, description: b.description || b.agent });
+      if (b.fallbackFor && agent()) chip.title += '\n' + t('commands.botFallback', { bot: b.label, agent: b.fallbackFor, current: agent().label });
       if (animate) replay(chip, 'swap');
     }
     if (agent()) input.placeholder = t(turnCount ? 'reply' : 'ask', { agent: who() });
@@ -742,7 +743,7 @@
     }
     if (botId && !bot()) botId = null; // bot removed (reload)
     if (!agentId || !agent()) {
-      const preferred = agents.find((a) => a.id === s.defaultAgent) || agents[0];
+      const preferred = agents.find((a) => bot() && a.id === bot().agent) || agents.find((a) => a.id === s.defaultAgent) || agents[0];
       if (!modes[mode] || !agentId) mode = s.defaultMode;
       agentId = preferred.id;
     }
@@ -911,7 +912,7 @@
         }
         if (!cmd.rest) {
           setInput('');
-          return setStatus(cmd.botId ? t('commands.bot', { bot: bot().label }) : t('commands.noBot'), 'ok');
+          return setStatus(!b ? t('commands.noBot') : b.fallbackFor ? t('commands.botFallback', { bot: b.label, agent: b.fallbackFor, current: agent().label }) : t('commands.bot', { bot: b.label }), 'ok');
         }
         prompt = cmd.rest;
       } else if (cmd.kind === 'unknownBot') return setStatus(t('commands.unknownBot', { name: cmd.name }), 'err');
