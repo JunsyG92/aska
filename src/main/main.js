@@ -52,6 +52,7 @@ let shortcutOk = false;
 let selectionShortcutOk = false;
 let quitting = false;
 let mini = false; // panel collapsed into a pill
+let botsMode = false; // the window shows the Bots mode instead of the chat
 let pinned = null; // pinned: stays visible when clicking elsewhere (null = per config)
 let unread = 0; // answers that arrived while the chat was out of sight
 let notifier = null;
@@ -382,6 +383,7 @@ function publicState() {
     pinned,
     unread,
     inbox: inboxCount(),
+    botsRunning: botsRunning(),
   };
 }
 
@@ -454,7 +456,7 @@ function createWindow() {
   // Click outside: the chat hides, unless it is pinned or collapsed into a pill
   // (whose whole point is to stay visible while you work).
   win.on('blur', () => {
-    if (pinned || mini || dialogOpen || dragging || win.webContents.isDevToolsOpened() || !win.isVisible()) return;
+    if (pinned || mini || botsMode || dialogOpen || dragging || win.webContents.isDevToolsOpened() || !win.isVisible()) return;
     clearTimeout(blurTimer);
     win.webContents.send('aska:fading', true);
     blurTimer = setTimeout(() => {
@@ -643,9 +645,39 @@ function toggleWindow() {
   else showWindow();
 }
 
+// ---------- what the bots do now (Bots mode, and the count on its button) ----------
+
+/** The bots at work: in the tabs, in the tasks, and at their set times. */
+function botsRunning() {
+  const list = [];
+  for (const tab of tabs ? tabs.running() : []) {
+    const last = tab.conv.turns[tab.conv.turns.length - 1];
+    if (tab.run.botId && last) list.push({ kind: 'tab', id: tab.id, bot: tab.run.botId, label: tab.run.label, text: last.prompt.slice(0, 200), since: last.ts });
+  }
+  for (const task of taskEngine ? taskEngine.list() : []) {
+    for (const s of task.subtasks) {
+      if (s.status === 'running') list.push({ kind: 'task', id: task.id, n: s.n, bot: s.botDir ? null : s.botId, label: s.botLabel || s.botId, text: task.goal.slice(0, 200), since: s.startedAt });
+    }
+  }
+  for (const [id, r] of scheduler ? scheduler.running : []) list.push({ kind: 'schedule', id, bot: r.botId, label: r.label, text: r.prompt.slice(0, 200), since: new Date(r.at).toISOString() });
+  return list;
+}
+
+// Sent once for changes that come together.
+let botsDue = false;
+function pushBots() {
+  if (botsDue) return;
+  botsDue = true;
+  setImmediate(() => {
+    botsDue = false;
+    if (win && !win.isDestroyed()) win.webContents.send('aska:bots', botsRunning());
+  });
+}
+
 // ---------- system tray icon ----------
 
 function refreshTray() {
+  pushBots();
   if (!tray) return;
   const labels = [...(tabs ? tabs.running().map((tab) => tab.run.label) : []), ...(scheduler ? [...scheduler.running.values()].map((r) => r.label) : [])];
   tray.update({ running: labels.length, agentLabels: labels, visible: !!win && win.isVisible(), toSee: inboxCount() });
@@ -1014,6 +1046,7 @@ function startRun(req, loaded = []) {
 
   handleRun.done.then((res) => {
     tab.run = null;
+    refreshTray(); // and the count of the bots at work
     if (taskEngine) taskEngine.pump(); // a place for a waiting subtask
     const ok = res.ok && !streamError;
     turn.status = ok ? 'ok' : res.reason === 'cancel' ? 'cancel' : 'error';
@@ -1062,7 +1095,7 @@ function startRun(req, loaded = []) {
       durationMs: res.durationMs,
     });
     // Answer arrived out of view (another tab, or hidden window): the tab flags it.
-    const onScreen = !!win && win.isVisible() && !hideTimer && !blurTimer && !mini && tabs.activeId === tab.id;
+    const onScreen = !!win && win.isVisible() && !hideTimer && !blurTimer && !mini && !botsMode && tabs.activeId === tab.id;
     if (turn.status !== 'cancel' && !onScreen && tabs.get(tab.id)) tab.unread = true;
     saveState();
     // A bot whose answers are meant to be pasted at once (translator…): copied when it ends well.
@@ -1078,7 +1111,7 @@ function startRun(req, loaded = []) {
       tabs: publicTabs(),
     });
     // A window that is hiding (exit animation) counts as hidden.
-    const seen = { visible: !!win && win.isVisible() && !hideTimer && !blurTimer, focused: !!win && win.isFocused(), mini, status: turn.status };
+    const seen = { visible: !!win && win.isVisible() && !hideTimer && !blurTimer && !botsMode, focused: !!win && win.isFocused(), mini, status: turn.status };
     if (shouldNotify(cfg.notify, seen)) {
       const content = notificationContent({
         agentLabel: who,
@@ -1160,6 +1193,16 @@ function registerIpc() {
     return true;
   });
   handle('aska:hide', () => hideWindow());
+  // Bots mode: the chat is not in view (its answers are flagged and notified), the window stays.
+  handle('aska:bots-mode', (v) => {
+    const left = botsMode && v !== true;
+    botsMode = v === true;
+    if (botsMode) return cancelBlurHide();
+    if (!left || !win || !win.isVisible()) return;
+    setUnread(0);
+    tabs.active().unread = false;
+    pushTabs();
+  });
   handle('aska:set-pinned', (v) => {
     pinned = v === true;
     saveState();
@@ -1330,7 +1373,7 @@ function registerIpc() {
       if (state === 'drop') {
         // Dropped: back to the window, to write the request (after this call returns).
         if (!win.isFocused()) setImmediate(() => win && !win.isDestroyed() && win.focus());
-      } else if (!win.isFocused() && !pinned && !mini) hideWindow();
+      } else if (!win.isFocused() && !pinned && !mini && !botsMode) hideWindow();
     }
   });
   // The window fits the panel: no transparent area blocks clicks around it.
@@ -2023,6 +2066,7 @@ function tasksModule() {
     max: MAX_RUNS,
     onUpdate: (task) => {
       if (win && !win.isDestroyed()) win.webContents.send('aska:task', publicTask(task));
+      pushBots();
     },
     onDone: (task) => {
       if (onTaskDone) onTaskDone(task);

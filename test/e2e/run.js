@@ -1648,6 +1648,61 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     assert.match((await page.evaluate((root) => window.aska.planTask({ goal: 'x', root }), emptyDir)).error, /Aucun dépôt git/);
     assert.equal(calls().length, before2);
 
+    // ---------- Bots mode: a screen of its own; the chat keeps everything ----------
+    await page.fill('#input', 'brouillon du chat');
+    const wideBefore = await page.evaluate(() => document.getElementById('panel').classList.contains('wide'));
+    const botsModeTabs = await page.locator('.tab').count();
+    await page.click('#bots-btn');
+    await page.waitForSelector('#bots-view:not([hidden]) #tasks:not([hidden]) .tk-goal');
+    assert.equal(await page.isVisible('#input'), false);
+    assert.equal(await page.isVisible('#mode-chat'), true);
+    await page.waitForFunction(() => document.getElementById('panel').classList.contains('wide') && !document.getElementById('panel').classList.contains('morphing'));
+    assert.ok(await page.locator('.bm-bots .bm-entry').count() >= 2, 'the bots');
+    assert.equal(await page.getAttribute('.bm-entry[data-key="tasks"]', 'aria-current'), 'page');
+    assert.ok((await page.locator('.bar').boundingBox()).y < (await page.locator('#bots-view').boundingBox()).y, 'the bar on top');
+    await shot('28-bots-mode-light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForTimeout(200);
+    await shot('28-bots-mode-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    // It stays when clicking elsewhere; the chat's size does not change under it.
+    const wasPinned = (await page.evaluate(() => window.aska.getState())).pinned;
+    await page.evaluate(() => window.aska.setPinned(false));
+    const stays = await app.evaluate(async ({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows()[0];
+      w.emit('blur');
+      await new Promise((r) => setTimeout(r, 1500));
+      return w.isVisible();
+    });
+    assert.equal(stays, true);
+    await page.evaluate((v) => window.aska.setPinned(v), wasPinned);
+    await page.keyboard.press('Control+e');
+    assert.equal(await page.evaluate(() => document.getElementById('panel').classList.contains('wide')), true);
+    await page.keyboard.press('Control+Shift+T');
+    await page.waitForSelector('#bots-view', { state: 'hidden' });
+    assert.equal(await page.inputValue('#input'), 'brouillon du chat');
+    assert.equal(await page.locator('.tab').count(), botsModeTabs);
+    await page.waitForFunction((w) => document.getElementById('panel').classList.contains('wide') === w, wideBefore);
+    // Hidden, then shown: the chat, its field ready.
+    await page.keyboard.press('Control+Shift+T');
+    await page.waitForSelector('#bots-view:not([hidden])');
+    await app.evaluate(async ({ BrowserWindow, app: a }) => {
+      BrowserWindow.getAllWindows()[0].hide();
+      await new Promise((r) => setTimeout(r, 400));
+      a.emit('second-instance', {}, ['--toggle']);
+    });
+    await page.waitForSelector('#bots-view', { state: 'hidden' });
+    assert.equal(await page.isVisible('#input'), true);
+    // A bot of the panel: in the chat, in a tab of its own (the draft is kept).
+    await page.keyboard.press('Control+Shift+T');
+    await page.click('.bm-entry[data-key="bot:projet"]');
+    await page.waitForSelector('#bots-view', { state: 'hidden' });
+    await page.waitForFunction(() => document.getElementById('bot-name').textContent === 'Projet');
+    assert.equal(await page.locator('.tab').count(), botsModeTabs + 1);
+    await page.keyboard.press('Control+w');
+    await page.waitForFunction((n) => document.querySelectorAll('.tab').length <= n, botsModeTabs);
+    await page.fill('#input', '');
+
     // ---------- Tasks view: new task, plan to review, live board, actions ----------
     await send('/tache');
     await page.waitForSelector('#tasks:not([hidden]) .tk-goal');

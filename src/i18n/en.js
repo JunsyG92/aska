@@ -819,6 +819,18 @@ module.exports = {
       model: 'Model: {model}',
       folder: 'Folder: {path}',
     },
+    botsMode: {
+      title: "Bots ({key:tasks})",
+      label: "Bots",
+      switch: "View",
+      chat: "Chat",
+      bots: "Bots",
+      tasks: "Tasks",
+      newTask: "+ New task",
+      working: "at work",
+      openChat: "Open {bot} in the chat",
+      running: { one: "{count} bot at work", other: "{count} bots at work" },
+    },
     tasks: {
       title: 'Tasks ({key:tasks})',
       label: 'Tasks',

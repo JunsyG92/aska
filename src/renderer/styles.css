@@ -1340,8 +1340,70 @@ kbd {
 
 /* ---------- tasks (same frame as the settings, wider) ---------- */
 
-.panel.in-tasks { width: 860px; }
 .tasks .set-body { max-height: 470px; }
+/* Bots mode: the bar goes to the top with the switch; nothing of the chat. */
+.modes { display: none; }
+.panel.in-bots .bar { order: -1; align-items: center; border-bottom: 1px solid var(--line); padding: 8px 10px 8px 6px; }
+.panel.in-bots .result-inner { border-bottom: 0; }
+.panel.in-bots .modes {
+  display: inline-flex;
+  gap: 2px;
+  margin-right: auto;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--surface-2);
+}
+.modes button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 13px/1 var(--font);
+  cursor: pointer;
+}
+.modes button[aria-pressed='true'] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.modes button:focus-visible, .bm-entry:focus-visible { outline: 2px solid var(--agent); outline-offset: 1px; }
+.modes button[data-count]::after { content: attr(data-count); color: var(--ok); }
+.panel.in-bots :is(#bot, #agent, #input, #enter-hint, #mini-status, #bots-btn, #hist-btn, #new-btn, #wide-btn, #activity, #notice, #attach, .tabs, .cmd-menu) { display: none !important; }
+.panel.in-bots .foot .chip, .panel.in-bots .status { display: none; }
+.bots-view { display: flex; min-height: 0; }
+.panel.wide:not(.mini) .result-inner > .bots-view { flex: 1 1 auto; }
+.bots-nav {
+  flex: none;
+  width: 220px;
+  padding: 12px 8px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+.bots-view > .settings { flex: 1 1 auto; min-width: 0; }
+.bm-list { display: grid; gap: 2px; }
+.bm-title { margin: 16px 10px 6px; color: var(--faint); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.bm-entry {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font: 500 13.5px/1.2 var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+.bm-entry:hover { background: var(--surface-2); }
+.bm-entry[aria-current] { background: var(--surface-2); font-weight: 600; }
+.bm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-count { color: var(--muted); font: 600 12px/1 var(--mono); }
+.bm-av { flex: none; width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
+.bm-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 .tk-goal { min-height: 64px; }
 .tk-root { width: 420px; }
 .tk-wait { display: flex; align-items: center; gap: 8px; padding: 10px 0 2px; color: var(--muted); font-size: 13px; }
@@ -1492,7 +1554,7 @@ kbd {
 /* ---------- scheduled answers ---------- */
 
 #hist-btn { position: relative; }
-#hist-btn[data-count]::after {
+#hist-btn[data-count]::after, #bots-btn[data-count]::after {
   content: attr(data-count);
   position: absolute;
   top: -3px;

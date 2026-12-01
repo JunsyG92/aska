@@ -39,7 +39,8 @@
   let warnings = [];
   let mini = false;
   let activityText = '';
-  let view = 'chat'; // 'chat' | 'history' | 'settings' | 'tasks'
+  let view = 'chat'; // 'chat' | 'history' | 'settings' | 'bots'
+  let chatWide = null; // Bots mode: the size the chat goes back to (null: not in this mode)
   let menuOpen = false;
   let srcOpen = false; // documents and links of the conversation
   let sources = []; // [{ key, kind, label }]
@@ -127,7 +128,7 @@
   // ---------- footer, status, pill ----------
 
   function setKeys() {
-    const items = view === 'settings' || view === 'tasks'
+    const items = view === 'settings' || view === 'bots'
       ? [[t('keys.esc'), t('footer.back')]]
       : srcOpen
       ? [['⏎', t('footer.add')], [t('keys.del'), t('footer.remove')], [t('keys.esc'), t('footer.close')]]
@@ -220,6 +221,7 @@
   // Minimizes the panel to a pill (or restores it). The current run keeps going.
   function setMini(v) {
     if (mini === v) return;
+    if (v && view === 'bots') showBots(false); // the pill is the chat's
     mini = v;
     panel.classList.toggle('mini', mini);
     refreshPalette();
@@ -661,6 +663,11 @@
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let layoutSeq = 0;
   function setWide(v) {
+    // Bots mode is always large: the chat takes its size back with it.
+    if (chatWide !== null) {
+      chatWide = v;
+      return;
+    }
     if (wide === v) return;
     wide = v;
     syncWideLabels();
@@ -695,7 +702,7 @@
   }
 
   function toggleWide() {
-    if (mini) return;
+    if (mini || view === 'bots') return;
     wideChoice.set(convId, !wide);
     setWide(!wide);
   }
@@ -723,6 +730,7 @@
     setUnread(s.unread || 0);
     setInbox(s.inbox || 0);
     setTabs(s.tabs || []);
+    setBotsRunning(s.botsRunning || []);
     if (s.conversation.id !== convId) switchTo(s);
     else if (!running && s.conversation.turns.length !== turnCount) renderThread(s.conversation);
     if (!agents.length) {
@@ -1225,7 +1233,7 @@
         return showSettings(true);
       case 'tasks':
         done();
-        return showTasks(true);
+        return showBots(true, 'tasks');
       case 'remember': {
         // Into the memory of the tab's bot: Aska writes it, the agent never does.
         const b = bot();
@@ -1611,35 +1619,66 @@
 
   // ---------- settings (see settings.js) ----------
 
-  // ---------- tasks (see tasks.js) ----------
+  // ---------- Bots mode (see bots.js, tasks.js) ----------
 
-  async function showTasks(on) {
-    if (on && view === 'tasks') return;
+  // Another screen than the chat, in the same window: large, and it stays when
+  // clicking elsewhere. The chat keeps its tabs, draft, requests and size.
+  async function showBots(on, section) {
+    if (on === (view === 'bots')) return on && section ? window.AskaBots.open(section) : undefined;
+    if (on && pendingTrust) return; // an approval waiting: answered first
     if (on && view === 'history') await showHistory(false);
     if (on && view === 'settings' && !window.AskaSettings.requestClose()) return; // unsaved settings: they stay
-    view = on ? 'tasks' : 'chat';
+    if (on) {
+      if (menuOpen) closeModelMenu();
+      if (srcOpen) closeSources(true);
+      setMini(false);
+    }
+    view = on ? 'bots' : 'chat';
     refreshPalette();
-    tasksBox.hidden = !on;
+    $('bots-view').hidden = !on;
     thread.hidden = on;
-    // Like the settings: no tabs or chips; the view is wider (the window follows).
-    panel.classList.toggle('in-settings', on);
-    panel.classList.toggle('in-tasks', on);
+    panel.classList.toggle('in-bots', on);
+    api.setBotsMode(on);
     if (on) {
       setStatus('');
-      await window.AskaTasks.open();
+      const before = wide;
+      setWide(true);
+      chatWide = before;
+      syncOpen();
+      setKeys();
+      bots = (await api.getState()).bots; // read again since (aska --reload)
+      if (view !== 'bots') return; // left meanwhile
+      await window.AskaBots.open(section);
     } else {
+      tasksBox.hidden = true;
+      const back = chatWide;
+      chatWide = null;
+      setWide(back);
       scrollEnd(true);
       input.focus();
+      syncOpen();
+      setKeys();
     }
-    syncOpen();
-    setKeys();
+  }
+
+  // How many bots work now: on the button of the chat, and on the switch.
+  function setBotsRunning(list) {
+    const n = list.length;
+    const label = n ? t('botsMode.running', { count: n }) : t('botsMode.label');
+    for (const id of ['bots-btn', 'mode-bots']) {
+      if (n) $(id).dataset.count = n > 9 ? '9+' : String(n);
+      else delete $(id).dataset.count;
+      $(id).setAttribute('aria-label', label);
+      $(id).title = n ? `${t('botsMode.title')} · ${label}` : t('botsMode.title');
+    }
+    window.AskaBots.onRunning(list);
   }
 
   async function showSettings(on, openWith) {
     if (on && view === 'settings') return;
     if (on && srcOpen) closeSources(true);
     if (on && view === 'history') await showHistory(false);
-    if (on && view === 'tasks') await showTasks(false);
+    if (on && view === 'bots') await showBots(false);
     view = on ? 'settings' : 'chat';
     refreshPalette();
     $('settings-btn').setAttribute('aria-pressed', String(on));
@@ -1775,12 +1814,12 @@
       }
       return;
     }
-    // Tasks: the view keeps the keyboard; Esc goes back (board → list → chat).
-    if (view === 'tasks') {
+    // Bots mode: it keeps the keyboard; Esc goes back one step, then to the chat.
+    if (view === 'bots') {
       if (e.key === 'Escape' || is('tasks')) {
         e.preventDefault();
-        if (is('tasks')) showTasks(false);
-        else window.AskaTasks.requestClose();
+        if (is('tasks')) showBots(false);
+        else window.AskaBots.requestClose();
       }
       return;
     }
@@ -1791,7 +1830,7 @@
     }
     if (is('tasks') && !mini && !pendingTrust && !menuOpen && !srcOpen) {
       e.preventDefault();
-      showTasks(true);
+      showBots(true);
       return;
     }
     if (!mini && !pendingTrust && !menuOpen && !srcOpen) {
@@ -1981,10 +2020,26 @@
     modeLabel: (m) => (modes[m] ? modes[m].label : m),
     bots: () => bots,
     onState: (s) => applyState(s), // a bot kept: offered with "@" at once
-    onClose: () => showTasks(false),
+    onClose: () => showBots(false),
+  });
+  window.AskaBots.init($('bots-nav'), {
+    api,
+    t,
+    bots: () => bots,
+    onSection: (s) => { tasksBox.hidden = s !== 'tasks'; },
+    onChat: (id) => chatWith(id),
+    onClose: () => showBots(false),
   });
   api.onTask((task) => window.AskaTasks.onTask(task));
-  api.onOpenTasks(() => showTasks(true)); // system tray icon menu
+  api.onBots(setBotsRunning);
+  api.onOpenTasks(() => showBots(true, 'tasks')); // system tray icon menu
+  $('bots-btn').addEventListener('click', () => showBots(true));
+  $('mode-chat').addEventListener('click', () => showBots(false));
+  // Out of sight, the window goes back to the chat: the shortcut always opens on it.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && view === 'bots') showBots(false);
+  });
+  api.setBotsMode(false); // the window was reloaded
 
   // The window follows the panel size (minimized, expanded, growing thread).
   new ResizeObserver(() => {
@@ -2005,7 +2060,7 @@
     }
     if (view === 'settings') window.AskaSettings.requestClose();
     if (view === 'history') await showHistory(false);
-    if (view === 'tasks') await showTasks(false);
+    if (view === 'bots') await showBots(false);
     if (menuOpen) closeModelMenu();
     if (view !== 'chat' || pendingTrust) return; // unsaved settings or an approval waiting: left as is
     setMini(false);
@@ -2021,19 +2076,19 @@
   });
   // A bot's own shortcut (or "aska --bot=<id>"): a tab on that bot, the
   // current one when it is empty and idle, else a new one. Nothing is sent.
-  api.onOpenBot(async (req) => {
-    const id = req && typeof req.bot === 'string' ? req.bot : null;
+  api.onOpenBot((req) => chatWith(req && typeof req.bot === 'string' ? req.bot : null));
+  async function chatWith(id) {
     if (!id || !bots.some((b) => b.id === id)) return;
     if (view === 'settings' && !window.AskaSettings.requestClose()) return; // unsaved settings: they stay
     if (view === 'history') await showHistory(false);
-    if (view === 'tasks') await showTasks(false);
+    if (view === 'bots') await showBots(false);
     if (menuOpen) closeModelMenu();
     if (pendingTrust) return; // an approval waiting: left as is
     setMini(false);
     if (turnCount || running || input.value.trim()) await newTab();
     if (botId !== id) setBot(id, true);
     input.focus();
-  });
+  }
   api.onUnread(setUnread);
   api.onInbox(async (n) => {
     setInbox(n);
@@ -2044,7 +2099,7 @@
   // System tray icon menu: the history, which starts with what is to see.
   api.onOpenInbox(async () => {
     if (view === 'settings' && !window.AskaSettings.requestClose()) return;
-    if (view === 'tasks') await showTasks(false);
+    if (view === 'bots') await showBots(false);
     if (pendingTrust || menuOpen || $('hist-btn').hidden) return;
     setMini(false);
     showHistory(true);
@@ -2055,6 +2110,7 @@
     panel.classList.add('out');
   });
   api.onShown((s) => {
+    if (view === 'bots') showBots(false);
     applyState(s);
     setMini(false);
     if (wideOnShow) {

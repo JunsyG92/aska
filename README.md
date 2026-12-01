@@ -185,7 +185,7 @@ The help lists the options, the shortcuts, and above all **the status of each ag
 | `Ctrl+E` | large view (70% of the screen) / normal size |
 | `Ctrl+P` | pin: the chat stays visible when you click elsewhere |
 | `Ctrl+,` | settings |
-| `Ctrl+Shift+T` | [tasks](#tasks): one goal for several bots |
+| `Ctrl+Shift+T` | [Bots mode](#tasks) / back to the chat |
 | `/` | [commands](#commands): `/model sonnet`, `/cd ~/project`, `/codex …`, and your own |
 | `Esc` | cancel the current request, otherwise hide |
 
@@ -297,7 +297,7 @@ Each bot is a folder in `~/.aska/bots/<id>/` (`%USERPROFILE%\.aska\bots\<id>\` o
 
 ## Tasks
 
-A task splits one goal between several bots, each in one git repository of a folder ("move every app to Node 26"). `Ctrl+Shift+T`, `/tasks` or "Tasks…" in the tray icon menu open the Tasks view in the window.
+A task splits one goal between several bots, each in one git repository of a folder ("move every app to Node 26"). Tasks have their place in the **Bots mode**, apart from the chat and in the same window: the Bots button (it counts the bots at work), `Ctrl+Shift+T`, `/tasks` or "Tasks…" in the tray icon menu open it; **Chat**, `Ctrl+Shift+T` or `Esc` go back. In this mode the window is large and stays when you click elsewhere; the chat keeps its tabs, draft and requests. Once hidden, Aska always opens on the chat. Bots are still called from the chat with `@`.
 
 1. **New task**: the goal, the folder (its git repositories, two levels deep) and the orchestrator (a bot, or the default agent). The orchestrator reads the folder, read-only, and proposes a plan; nothing runs yet.
 2. **Plan to review**: each subtask with its bot (an existing one, a copy with other rights, or a temporary bot made for the task), its repository, its mode, its instruction and its commands. Badges say what it may do: *writes*, *runs* (commands), *remote* (push, pull request, workflow). Uncheck a subtask to remove it, edit its instruction, lower its mode or uncheck a command. **Approve** grants each checked subtask what is shown, and nothing else.

@@ -697,6 +697,9 @@
     render();
   }
 
+  /** A new task (side panel of the Bots mode): its form, or the plan being reviewed. */
+  const create = () => go('new');
+
   /** Esc: back from a task's board to the list, otherwise closes the view. */
   function requestClose() {
     if (armed) {
@@ -715,5 +718,5 @@
     return true;
   }
 
-  window.AskaTasks = { init, open, onTask, requestClose };
+  window.AskaTasks = { init, open, create, onTask, requestClose };
 })();
