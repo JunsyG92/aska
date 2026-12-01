@@ -143,7 +143,13 @@ function windowsNames(p) {
   ).trim();
   const share = B + B + 'localhost' + B + p[0].toLowerCase() + '$' + p.slice(2);
   const names = [p.toUpperCase(), short, path.join(path.dirname(p), path.basename(short)), B + B + '?' + B + p, p + '::$INDEX_ALLOCATION', share, share + '::$INDEX_ALLOCATION', path.join(path.dirname(share), path.basename(short))];
-  return names.filter((n) => fs.existsSync(n));
+  return names.filter((n) => {
+    try {
+      return !!fs.realpathSync(n); // a name this version of Node cannot resolve is refused anyway ("not found")
+    } catch {
+      return false;
+    }
+  });
 }
 
 test('protected folders: refused by any of their names (Windows)', { skip: !WIN && 'Windows only' }, () => {
