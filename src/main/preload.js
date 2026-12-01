@@ -64,7 +64,7 @@ contextBridge.exposeInMainWorld('aska', {
   addSchedule: (text, botId, confirm) => ipcRenderer.invoke('aska:schedule-add', { text, botId, confirm: confirm === true }),
   remember: (botId, text) => ipcRenderer.invoke('aska:bot-remember', { botId, text }),
   compactMemory: (botId) => ipcRenderer.invoke('aska:bot-compact', botId),
-  replaceMemory: (botId, memory) => ipcRenderer.invoke('aska:bot-memory-replace', { botId, memory }),
+  replaceMemory: (botId, memory, notes) => ipcRenderer.invoke('aska:bot-memory-replace', { botId, memory, notes }),
   undoMemory: (botId) => ipcRenderer.invoke('aska:bot-memory-undo', botId),
   openMemoryFolder: (botId) => ipcRenderer.invoke('aska:bot-memory-folder', botId),
   exportMemory: (botId) => ipcRenderer.invoke('aska:bot-memory-export', botId),

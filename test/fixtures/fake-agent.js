@@ -90,11 +90,11 @@ process.stdin.on('end', async () => {
     j({ type: 'assistant', message: { content: [{ type: 'text', text: svg }] } });
     j({ type: 'result', subtype: 'success', is_error: false, result: 'fin' });
   } else if (mode === 'stream' && prompt.includes('<memory>')) {
-    // A bot's memory to compact (settings): only its last entry is kept.
+    // A bot's memory to compact (settings): only its last entry is kept, what is about QA goes to a note.
     j({ type: 'system', subtype: 'init', model: 'fake-model-1', session_id: 'sess-0006-memory' });
     const entries = ((prompt.match(/<memory>\n([\s\S]*?)\n<\/memory>/) || [])[1] || '').split('\n');
     await sleep(Number(process.env.FAKE_DELAY || 15) * 10);
-    j({ type: 'assistant', message: { content: [{ type: 'text', text: JSON.stringify({ memory: entries[entries.length - 1] }) }] } });
+    j({ type: 'assistant', message: { content: [{ type: 'text', text: JSON.stringify({ memory: entries[entries.length - 1], notes: entries.some((x) => x.includes('QA')) ? [{ name: 'deploy-qa', entries: entries.filter((x) => x.includes('QA')).join('\n') }] : [] }) }] } });
     j({ type: 'result', subtype: 'success', is_error: false, result: 'fin' });
   } else if (mode === 'stream' && prompt.includes('<results>')) {
     // A next wave (tasks): nothing more at the last wave; otherwise new rights if the goal says so.

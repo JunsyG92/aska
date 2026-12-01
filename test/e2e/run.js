@@ -1200,7 +1200,7 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     await page.waitForSelector('#settings', { state: 'hidden' });
 
     // ---------- settings: compact a bot's memory (nothing written before "Replace", one undo) ----------
-    for (const text of ['Réponds en anglais', 'Réponds en anglais, sans commentaire', 'Tutoie-moi']) await page.evaluate((x) => window.aska.remember('trad', x), text);
+    for (const text of ['Réponds en anglais', 'Réponds en anglais, sans commentaire', 'QA se déploie le mardi', 'Tutoie-moi']) await page.evaluate((x) => window.aska.remember('trad', x), text);
     const tradMemory = path.join(P.bots, 'trad', 'MEMORY.md');
     const memBefore = fs.readFileSync(tradMemory, 'utf8');
     await page.keyboard.press('Control+,');
@@ -1216,16 +1216,21 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     assert.ok(!compactCall.args.includes('--append-system-prompt'), 'without the bot’s personality');
     assert.match(compactCall.stdin, /<memory>\n- \d{4}-\d{2}-\d{2} : Réponds en anglais\n/);
     assert.equal(fs.readFileSync(tradMemory, 'utf8'), memBefore, 'nothing written before "Replace"');
+    const qaNote = path.join(P.bots, 'trad', 'memory', 'deploy-qa.md');
+    const qaBefore = fs.existsSync(qaNote) ? fs.readFileSync(qaNote, 'utf8') : null;
+    assert.match(await page.inputValue('[data-focus-key="memory-note-deploy-qa"]'), /^- \d{4}-\d{2}-\d{2} : QA se déploie le mardi$/);
     await page.locator('[data-focus-key="memory-proposal"]').scrollIntoViewIfNeeded();
     await shot('17-settings-memory-compact-light');
     await page.click('[data-action="memory-replace"]');
     await page.waitForSelector('[data-action="memory-undo"]');
     assert.match(fs.readFileSync(tradMemory, 'utf8'), /^- \d{4}-\d{2}-\d{2} : Tutoie-moi\n$/);
     assert.equal(fs.readFileSync(tradMemory + '.prev', 'utf8'), memBefore, 'the previous one kept');
+    assert.match(fs.readFileSync(qaNote, 'utf8'), /QA se déploie le mardi\n$/);
     assert.match(await page.inputValue('[data-focus-key="bot-memory"]'), /^- \d{4}-\d{2}-\d{2} : Tutoie-moi$/);
     await page.click('[data-action="memory-undo"]');
     await page.waitForFunction(() => !document.querySelector('[data-action="memory-undo"]'));
     assert.equal(fs.readFileSync(tradMemory, 'utf8'), memBefore, 'undone once');
+    assert.equal(fs.existsSync(qaNote) ? fs.readFileSync(qaNote, 'utf8') : null, qaBefore, 'the note too');
     await page.keyboard.press('Escape');
     await page.waitForSelector('#settings', { state: 'hidden' });
     await page.evaluate(() => window.aska.saveBot('trad', { memory: '' })); // the next checks expect no memory
