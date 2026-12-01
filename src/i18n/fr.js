@@ -178,6 +178,7 @@ module.exports = {
     soulTooLong: 'Bot « {id} » ignoré : SOUL.md fait {length} caractères, {max} au maximum',
     soulLong: 'Bot « {id} » : SOUL.md fait {length} caractères, envoyés à chaque demande (restez sous {max})',
     memoryCut: 'Bot « {id} » : MEMORY.md dépasse {max} caractères, seules les entrées les plus récentes sont envoyées',
+    badSchedule: 'Bot « {id} », programmation ignorée : {error}',
     topicName: 'Bot « {id} » : {file} est ignoré, un nom de sujet fait 1 à 40 minuscules, chiffres ou « - »',
     topicsTooMany: 'Bot « {id} » : plus de {max} notes dans memory/, les autres sont ignorées',
     topicCut: 'Bot « {id} » : {file} dépasse {max} caractères, seul son début est envoyé',
@@ -299,6 +300,17 @@ module.exports = {
       followUp: "Reste à faire",
       footer: "Ouverte par Aska, pour la tâche « {goal} ». À relire avant de fusionner.",
     },
+  },
+
+  schedules: {
+    notAList: '"schedules" doit être une liste',
+    tooMany: '{max} programmations au plus par bot',
+    badId: '{id} : "id" doit être unique (lettres minuscules, chiffres, - ou _)',
+    badWhen: '{id} : horaire « {when} » non reconnu (daily 09:00, weekdays 09:00, monday 08:30, every 2h ; {min} minutes au moins)',
+    badPrompt: '{id} : une demande de 1 à {max} caractères',
+    badCwd: '{id} : dossier refusé ({error})',
+    badEnabled: '{id} : "enabled" vaut true ou false',
+    notTrusted: '{agent} demande votre accord pour {path} : envoyez-lui d’abord une demande dans ce dossier',
   },
 
   security: {

@@ -1,0 +1,208 @@
+'use strict';
+// Scheduled requests of the bots (ticket 24): the times, the checks, the
+// scheduler with a simulated clock.
+process.env.TZ = 'Europe/Paris'; // the changes of the clock below are its own
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const i18n = require('../src/i18n');
+const { parseWhen, lastDue, nextDue, cleanSchedules, Scheduler } = require('../src/main/schedules');
+const { loadBots, exportBot, saveBot } = require('../src/main/bots');
+const { resolveAgents } = require('../src/main/agents');
+
+i18n.setLanguage('en');
+const POSIX = process.platform !== 'win32';
+const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'aska-sched-')));
+const at = (s) => new Date(s).getTime(); // local time
+const H = 3600 * 1000;
+const MIN = 60 * 1000;
+
+test('schedules: the times understood', () => {
+  assert.deepEqual(parseWhen(' Daily  9:05 '), { text: 'daily 09:05', days: [0, 1, 2, 3, 4, 5, 6], hour: 9, minute: 5 });
+  assert.deepEqual(parseWhen('weekdays 09:00').days, [1, 2, 3, 4, 5]);
+  assert.deepEqual(parseWhen('weekends 10:00').days, [0, 6]);
+  assert.deepEqual(parseWhen('monday 08:30').days, [1]);
+  assert.deepEqual(parseWhen('every 2h'), { text: 'every 2h', every: 120 });
+  assert.deepEqual(parseWhen('every 45 m'), { text: 'every 45m', every: 45 });
+  for (const bad of ['', null, 'daily', 'daily 24:00', 'daily 09:60', 'lundi 09:00', '0 9 * * 1-5', 'every 29m', 'every 0h', 'every 25h', 'every 2', 'constructor 09:00', 'daily 09:00 x']) {
+    assert.equal(parseWhen(bad), null, String(bad));
+  }
+});
+
+test('schedules: last and next time due, week days, changes of the clock', () => {
+  const daily = parseWhen('daily 09:00');
+  assert.equal(lastDue(daily, at('2026-12-01T08:59:00')), at('2026-11-30T09:00:00'));
+  assert.equal(lastDue(daily, at('2026-12-01T09:00:00')), at('2026-12-01T09:00:00'));
+  assert.equal(nextDue(daily, at('2026-12-01T09:00:00')), at('2026-12-02T09:00:00'));
+  // 2026-12-05 is a Saturday.
+  const week = parseWhen('weekdays 09:00');
+  assert.equal(lastDue(week, at('2026-12-06T12:00:00')), at('2026-12-04T09:00:00'));
+  assert.equal(nextDue(week, at('2026-12-04T10:00:00')), at('2026-12-07T09:00:00'));
+  const monday = parseWhen('monday 08:30');
+  assert.equal(lastDue(monday, at('2026-12-07T08:00:00')), at('2026-11-30T08:30:00'));
+  assert.equal(nextDue(monday, at('2026-12-07T08:30:00')), at('2026-12-14T08:30:00'));
+  // Summer time starts on 2026-03-29 (02:00 -> 03:00) and ends on 2026-10-25: 09:00 stays 09:00.
+  assert.equal(nextDue(daily, at('2026-03-28T10:00:00')) - at('2026-03-28T09:00:00'), 23 * H);
+  assert.equal(nextDue(daily, at('2026-10-24T10:00:00')) - at('2026-10-24T09:00:00'), 25 * H);
+  // A time that does not exist that day still runs once.
+  const night = parseWhen('daily 02:30');
+  assert.equal(new Date(nextDue(night, at('2026-03-28T12:00:00'))).getDate(), 29);
+  const every = parseWhen('every 2h');
+  const from = at('2026-12-01T08:00:00');
+  assert.equal(lastDue(every, from + 2 * H - 1, from), null);
+  assert.equal(lastDue(every, from + 5 * H, from), from + 4 * H);
+  assert.equal(nextDue(every, from + 5 * H, from), from + 6 * H);
+});
+
+test('schedules: checked like the rest of a bot.json', () => {
+  const root = tmp();
+  const checkDir = (d) => (d === root ? { path: d } : { error: 'refused' });
+  const ok = cleanSchedules([{ id: 'pause', when: 'every 2h', prompt: ' Rappelle-moi la pause ' }, { id: 'pr', when: 'weekdays 9:00', prompt: 'x', cwd: root, enabled: false }], { checkDir });
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.schedules.map((s) => [s.id, s.when, s.prompt, s.cwd, s.enabled]), [['pause', 'every 2h', 'Rappelle-moi la pause', null, true], ['pr', 'weekdays 09:00', 'x', root, false]]);
+  const bad = (s, re) => {
+    const r = cleanSchedules([s], { checkDir });
+    assert.equal(r.schedules.length, 0);
+    assert.match(r.errors[0], re);
+  };
+  const base = { id: 'a', when: 'daily 09:00', prompt: 'x' };
+  bad({ ...base, id: 'A b' }, /"id" must be unique/);
+  bad({ ...base, when: 'every 5m' }, /"every 5m" not understood.*30 minutes at least/);
+  bad({ ...base, prompt: '  ' }, /1 to 4000 characters/);
+  bad({ ...base, prompt: 'x'.repeat(4001) }, /1 to 4000 characters/);
+  bad({ ...base, cwd: path.join(root, 'no') }, /folder refused/);
+  bad({ ...base, cwd: 'relative' }, /folder refused/);
+  bad({ ...base, enabled: 'yes' }, /true or false/);
+  bad(null, /#1: "id"/);
+  assert.match(cleanSchedules('daily', { checkDir }).errors[0], /must be a list/);
+  const many = cleanSchedules(Array.from({ length: 12 }, (_, i) => ({ ...base, id: `s${i}` })), { checkDir });
+  assert.equal(many.schedules.length, 10);
+  assert.match(many.errors[0], /10 schedules at most/);
+  assert.match(cleanSchedules([base, base], { checkDir }).errors[0], /unique/);
+});
+
+test('schedules: read with the bot, kept by the settings, not exported', () => {
+  const home = tmp();
+  const dir = path.join(home, '.aska', 'bots', 'coach');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(dir, 'SOUL.md'), 'You remind.', { mode: 0o600 });
+  const schedules = [{ id: 'pause', when: 'every 2h', prompt: 'Pause ?' }, { id: 'bad', when: 'now', prompt: 'x' }];
+  fs.writeFileSync(path.join(dir, 'bot.json'), JSON.stringify({ agent: 'claude', label: 'Coach', schedules }), { mode: 0o600 });
+  const { agents } = resolveAgents({});
+  const r = loadBots(path.dirname(dir), { agents, home });
+  assert.deepEqual(r.bots.coach.schedules.map((s) => s.id), ['pause'], 'the good one is kept');
+  assert.ok(r.warnings.some((w) => /Bot "coach", schedule ignored: bad: time "now"/.test(w)), r.warnings.join('\n'));
+  assert.deepEqual(saveBot(dir, { label: 'Coach 2' }, { agents }), {});
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'bot.json'), 'utf8')).schedules.length, 2);
+  assert.ok(!exportBot(r.bots.coach).includes('schedules'), 'a schedule belongs to this computer');
+});
+
+// A scheduler on a simulated clock; runs end when told.
+function simulated(list, { room = () => 4, file = path.join(tmp(), 'schedules.json'), start = '2026-12-01T08:00:00' } = {}) {
+  const clock = { now: at(start) };
+  const runs = [];
+  const items = { list };
+  const make = () => new Scheduler({
+    file,
+    items: () => items.list,
+    room,
+    now: () => clock.now,
+    run: ({ bot, schedule }) => {
+      let end;
+      const r = { key: `${bot.id}/${schedule.id}`, at: clock.now, cancelled: false, done: new Promise((resolve) => { end = resolve; }) };
+      r.end = end;
+      runs.push(r);
+      return { cancel: () => { r.cancelled = true; end(); }, done: r.done };
+    },
+  });
+  return { clock, runs, items, file, make, s: make() };
+}
+const item = (id, when, botId = 'coach') => ({ bot: { id: botId, label: botId }, schedule: { id, when: parseWhen(when).text, spec: parseWhen(when), prompt: 'x', enabled: true } });
+const settle = () => new Promise((r) => setImmediate(r));
+
+test('scheduler: runs once per time due, never for a time already past when added', async () => {
+  const { clock, runs, s, file } = simulated([item('nine', 'daily 09:00'), item('seven', 'daily 07:00')]);
+  assert.deepEqual(s.tick(), [], 'seven is past: tomorrow');
+  clock.now = at('2026-12-01T09:00:20');
+  assert.deepEqual(s.tick(), ['coach/nine']);
+  assert.equal(s.active, 1);
+  assert.ok(s.busy('coach') && !s.busy('other'));
+  assert.deepEqual(s.tick(), [], 'once');
+  runs[0].end();
+  await settle();
+  assert.equal(s.active, 0);
+  clock.now += MIN;
+  assert.deepEqual(s.tick(), []);
+  assert.equal(s.next('coach', item('nine', 'daily 09:00').schedule), at('2026-12-02T09:00:00'));
+  if (POSIX) assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  // The clock set back does not run it again, and does not block it for days.
+  clock.now = at('2026-11-20T08:00:00');
+  assert.deepEqual(s.tick(), []);
+  clock.now = at('2026-11-20T09:00:10');
+  assert.deepEqual(s.tick(), ['coach/nine']);
+});
+
+test('scheduler: a missed run is caught up once, within 12 hours', async () => {
+  const list = [item('nine', 'daily 09:00'), item('often', 'every 2h', 'b2')];
+  const a = simulated(list);
+  a.s.tick();
+  // Off from 08:00 to 17:00: one run each, not one per time missed.
+  a.clock.now = at('2026-12-01T17:30:00');
+  const again = a.make();
+  assert.deepEqual(again.tick().sort(), ['b2/often', 'coach/nine']);
+  for (const r of a.runs) r.end();
+  await settle();
+  assert.deepEqual(again.tick(), []);
+  // Off for two days, back 13 hours after the last one: left out, the next day runs.
+  a.items.list = [list[0]];
+  a.clock.now = at('2026-12-03T22:00:00');
+  const late = a.make();
+  assert.deepEqual(late.tick(), []);
+  a.clock.now = at('2026-12-04T09:00:05');
+  assert.deepEqual(late.tick(), ['coach/nine']);
+});
+
+test('scheduler: one run at a time per schedule, two in all, and the shared limit', async () => {
+  let room = 4;
+  const { clock, runs, s } = simulated([item('a', 'every 30m'), item('b', 'every 30m'), item('c', 'every 30m')], { room: () => room });
+  s.tick();
+  clock.now += 31 * MIN;
+  assert.deepEqual(s.tick(), ['coach/a', 'coach/b'], 'two in all');
+  runs[0].end();
+  await settle();
+  room = 0;
+  clock.now += MIN;
+  assert.deepEqual(s.tick(), [], 'no room for a request: waits');
+  room = 1;
+  assert.deepEqual(s.tick(), ['coach/c'], 'still due');
+  // b is still running at its next time: that one is left out.
+  clock.now += 30 * MIN;
+  runs[2].end();
+  await settle();
+  assert.deepEqual(s.tick().filter((k) => k === 'coach/b'), []);
+  s.cancelAll();
+  assert.ok(runs[1].cancelled);
+  await settle();
+  clock.now += MIN;
+  assert.deepEqual(s.tick().filter((k) => k === 'coach/b'), [], 'not caught up after the one skipped');
+});
+
+test('scheduler: changed, turned off then on, or removed: starts over', () => {
+  const { clock, s, items, file } = simulated([item('nine', 'daily 09:00')]);
+  s.tick();
+  items.list = [item('nine', 'daily 10:00')];
+  clock.now = at('2026-12-01T10:30:00');
+  assert.deepEqual(s.tick(), [], 'changed at 10:30: 10:00 is past');
+  items.list = [];
+  s.tick();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {}, 'forgotten');
+  items.list = [item('nine', 'daily 09:00')];
+  assert.deepEqual(s.tick(), []);
+  // A broken file is as no file.
+  fs.writeFileSync(file, '[1', { mode: 0o600 });
+  assert.deepEqual(new Scheduler({ file, items: () => [], run: () => {} }).state, {});
+});

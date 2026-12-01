@@ -30,6 +30,7 @@ function paths(env = process.env, home = os.homedir(), platform = process.platfo
     state: path.join(stateDir, 'state.json'),
     run: path.join(stateDir, 'run.json'),
     audit: path.join(stateDir, 'history.jsonl'),
+    schedules: path.join(stateDir, 'schedules.json'), // last runs of the bots' schedules
     conversations: path.join(stateDir, 'conversations'),
     workspace: path.join(dataDir, 'workspace'),
     // Tasks (several bots at once): their state, and the git worktrees they work in.
