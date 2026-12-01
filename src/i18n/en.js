@@ -820,6 +820,12 @@ module.exports = {
       folder: 'Folder: {path}',
     },
     dashboard: {
+      notRunning: "This bot is not working right now.",
+      undo: "Cancel",
+      saved: "Schedules saved",
+      addFor: "Add for a bot…",
+      chat: "Open in the chat",
+      settings: "Settings",
       running: "Running",
       noneRunning: "No bot is working right now.",
       upcoming: "Coming up",
@@ -842,7 +848,6 @@ module.exports = {
       tasks: "Tasks",
       newTask: "+ New task",
       working: "at work",
-      openChat: "Open {bot} in the chat",
       running: { one: "{count} bot at work", other: "{count} bots at work" },
     },
     tasks: {

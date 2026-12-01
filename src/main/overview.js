@@ -33,7 +33,7 @@ function results(conversations, tasks, labelOf) {
     const review = !!x.proposal;
     if (!review && x.status !== 'done' && x.status !== 'stopped') continue;
     const failed = x.subtasks.some((s) => s.status === 'failed' || s.status === 'check');
-    list.push({ kind: 'task', id: x.id, bot: null, label: null, text: x.goal.slice(0, 200), at: x.updatedAt, toSee: review, status: review ? 'review' : x.status === 'stopped' ? 'stopped' : failed ? 'failed' : 'done' });
+    list.push({ kind: 'task', id: x.id, bot: null, bots: [...new Set(x.subtasks.map((s) => s.botId).filter(Boolean))], label: null, text: x.goal.slice(0, 200), at: x.updatedAt, toSee: review, status: review ? 'review' : x.status === 'stopped' ? 'stopped' : failed ? 'failed' : 'done' });
   }
   return list.sort((a, b) => Number(b.toSee) - Number(a.toSee) || String(b.at).localeCompare(String(a.at))).slice(0, RESULTS_MAX);
 }
