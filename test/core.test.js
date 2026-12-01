@@ -133,6 +133,41 @@ test('working folder: writing refused in ~, / and sensitive folders', () => {
   assert.ok(sec.checkWorkdir(path.join(home, 'nope'), 'read', home).error);
 });
 
+// The other names Windows gives a folder: short name, prefix, stream, share of this machine.
+// Only those that exist here are returned (short names and shares may be turned off).
+function windowsNames(p) {
+  const B = path.sep;
+  const short = require('child_process').execFileSync(
+    'powershell', ['-NoProfile', '-Command', '(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:ASKA_P).ShortPath'],
+    { env: { ...process.env, ASKA_P: p }, encoding: 'utf8' }
+  ).trim();
+  const share = B + B + 'localhost' + B + p[0].toLowerCase() + '$' + p.slice(2);
+  const names = [p.toUpperCase(), short, path.join(path.dirname(p), path.basename(short)), B + B + '?' + B + p, p + '::$INDEX_ALLOCATION', share, share + '::$INDEX_ALLOCATION', path.join(path.dirname(share), path.basename(short))];
+  return names.filter((n) => fs.existsSync(n));
+}
+
+test('protected folders: refused by any of their names (Windows)', { skip: !WIN && 'Windows only' }, () => {
+  const home = fs.realpathSync.native(tmp());
+  for (const d of ['.aska', '.ssh', 'a long project name']) fs.mkdirSync(path.join(home, d));
+  fs.writeFileSync(path.join(home, '.ssh', 'config'), 'x');
+  fs.writeFileSync(path.join(home, '.env'), 'X=1');
+  for (const d of ['.aska', '.ssh']) {
+    const names = windowsNames(path.join(home, d));
+    assert.ok(names.length >= 3, names.join(', '));
+    for (const n of names) assert.match(sec.checkWorkdir(n, 'edit', home).error || '', /sensitive/, n);
+  }
+  for (const n of windowsNames(home)) assert.match(sec.checkWorkdir(n, 'edit', home).error || '', /home folder/, n);
+  for (const n of windowsNames(process.env.SystemRoot)) assert.match(sec.checkWorkdir(n, 'edit', home).error || '', /system/, n);
+  // A folder of one's own stays allowed, by any name.
+  for (const n of windowsNames(path.join(home, 'a long project name'))) assert.ok(sec.checkWorkdir(n, 'edit', home).path, n);
+  // Documents: the same.
+  for (const n of windowsNames(path.join(home, '.ssh'))) {
+    const file = path.join(n, 'config');
+    if (fs.existsSync(file)) assert.ok(require('../src/main/sources').checkFile(file, { home }).error, file);
+  }
+  assert.match(require('../src/main/sources').checkFile(path.join(home, '.env') + '::$DATA', { home }).error, /secret/);
+});
+
 test('config: ignored if writable by others, clamped otherwise', () => {
   const d = tmp();
   const f = path.join(d, 'config.json');
@@ -1670,6 +1705,7 @@ test('sources: the loader caches, rereads a changed file and keeps a page that w
     let hits = 0;
     let fail = false;
     const loader = new sources.SourceLoader({
+      home: path.join(dir, 'home'), // the temporary folder is in AppData on Windows
       now: () => now,
       fetchImpl: async () => {
         hits += 1;

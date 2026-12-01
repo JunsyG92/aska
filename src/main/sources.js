@@ -11,6 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
+const { trueNames, relativeIn } = require('./security');
 const { t } = require('../i18n');
 
 const MAX_SOURCES = 20;
@@ -42,16 +43,13 @@ const SYSTEM_RE = /^\/(proc|sys|dev|run)(\/|$)|^\/etc\/(shadow|gshadow|sudoers)|
 
 /** Why a real file path must not be sent to an agent, or null. */
 function secretReason(real, home) {
-  if (SYSTEM_RE.test(real.replace(/\\/g, '/'))) return t('sources.secretFile', { path: real });
-  let realHome = home;
-  try {
-    realHome = fs.realpathSync(home);
-  } catch { /* missing home: as is */ }
-  const rel = path.relative(realHome, real);
-  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel) && SENSITIVE_RE.test(rel.split(path.sep)[0])) {
+  const names = trueNames(real); // a secret by any of its names
+  if (names.some((n) => SYSTEM_RE.test(n.replace(/\\/g, '/')))) return t('sources.secretFile', { path: real });
+  const rel = relativeIn(real, home);
+  if (rel && SENSITIVE_RE.test(rel.split(path.sep)[0])) {
     return t('sources.sensitive', { path: `~${path.sep}${rel}` });
   }
-  if (SECRET_FILE_RE.test(path.basename(real))) return t('sources.secretFile', { path: real });
+  if (names.some((n) => SECRET_FILE_RE.test(path.basename(n)))) return t('sources.secretFile', { path: real });
   return null;
 }
 
