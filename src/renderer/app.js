@@ -559,10 +559,26 @@
     const answerEl = el('div', 'output');
     if (t.answer) answerEl.append(window.renderMarkdown(t.answer));
     decorateProposals(answerEl, t);
-    node.append(el('div', 'q', t.prompt), meta, answerEl);
+    node.append(el('div', 'q', t.prompt));
+    if (t.attached && t.attached.length) node.append(attachedEl(t.attached));
+    node.append(meta, answerEl);
     if (t.notice) node.append(noticeEl(t, isLast));
     thread.append(node);
     return { node, meta, answerEl, text: t.answer || '' };
+  }
+
+  // Documents sent with a message, under it in the thread (a click opens the list).
+  function attachedEl(list) {
+    const box = el('div', 'q-att');
+    for (const a of list) {
+      const chip = el('button', 'att-name q-doc' + (a.error ? ' err' : ''), shortName(a));
+      chip.type = 'button';
+      chip.title = a.label;
+      chip.prepend(icon(SRC_ICON[a.kind] || SRC_ICON.file));
+      chip.addEventListener('click', openSources);
+      box.append(chip);
+    }
+    return box;
   }
 
   function renderThread(conversation) {
@@ -593,13 +609,34 @@
   // Widened as soon as the AI answers; an empty tab goes back to the normal size.
   // Large view as soon as the agent answers (unless reduced by hand in this
   // conversation); an empty conversation goes back to the normal size.
+  // The window animates to its new size (main process) while the panel fills it:
+  // the panel follows the edges exactly, then takes its final layout.
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let layoutSeq = 0;
   function setWide(v) {
     if (wide === v) return;
     wide = v;
-    panel.classList.toggle('wide', wide);
     syncWideLabels();
-    api.setWide(wide);
-    scrollEnd(false);
+    const seq = ++layoutSeq;
+    const animate = !document.hidden && !mini && !reduceMotion.matches;
+    const settle = () => {
+      if (seq !== layoutSeq) return; // another change since: it settles itself
+      panel.classList.toggle('wide', wide);
+      panel.classList.remove('morphing');
+      scrollEnd(false);
+    };
+    if (wide) {
+      panel.classList.add('wide', 'morphing'); // fills the window, and grows with it
+      api.setWide(true, { animate }).then(settle, settle);
+      return;
+    }
+    // Size of the panel at the normal size, measured now (same task: nothing is drawn
+    // in between), so that the window shrinks right onto it.
+    panel.classList.remove('wide');
+    const pad = 2 * parseFloat(getComputedStyle(document.body).paddingLeft);
+    const compact = { w: panel.offsetWidth + pad, h: panel.offsetHeight + pad };
+    if (animate) panel.classList.add('wide', 'morphing'); // keeps filling the window while it shrinks
+    api.setWide(false, { compact, animate }).then(settle, settle);
   }
 
   let wideOnShow = false; // large view due while the window was hidden
@@ -888,7 +925,11 @@
     }
     showNotice('');
     thread.querySelectorAll('.notice .rerun').forEach((b) => b.remove()); // only on the last turn
-    live = addTurn({ label: a.label, bot: b ? b.id : null, botLabel: b ? b.label : null, color: a.color, model: model !== undefined ? model : currentModel(), mode, prompt, answer: '', status: 'running', sources: sources.length }, false);
+    // The documents added since the last message go with this one: they leave the field.
+    const attached = sources.filter((x) => !x.sent).map((x) => ({ kind: x.kind, label: x.label, error: !!(srcInfo.get(x.key) || {}).error }));
+    sources = sources.map((x) => (x.sent ? x : { ...x, sent: true }));
+    renderAttach();
+    live = addTurn({ label: a.label, bot: b ? b.id : null, botLabel: b ? b.label : null, color: a.color, model: model !== undefined ? model : currentModel(), mode, prompt, answer: '', status: 'running', sources: sources.length, attached }, false);
     live.node.classList.add('live');
     turnCount += 1;
     panel.dataset.state = 'running';
@@ -1186,7 +1227,8 @@
   }
 
   function setSources(list) {
-    const changed = list.map((x) => x.key).join('\n') !== sources.map((x) => x.key).join('\n');
+    const sig = (l) => l.map((x) => x.key + (x.sent ? '+' : '')).join('\n');
+    const changed = sig(list) !== sig(sources);
     sources = list;
     $('sources-count').textContent = list.length ? String(list.length) : '';
     $('sources').classList.toggle('on', list.length > 0);
@@ -1212,9 +1254,10 @@
   // The documents of the conversation, above the field: one chip each, with its ×.
   function renderAttach() {
     const bar = $('attach');
-    bar.hidden = !sources.length;
+    const pending = sources.filter((s) => !s.sent); // the ones already sent are in the thread
+    bar.hidden = !pending.length;
     bar.replaceChildren(
-      ...sources.map((s) => {
+      ...pending.map((s) => {
         const info = srcInfo.get(s.key);
         const chip = el('div', 'att' + (info && info.error ? ' err' : !info ? ' loading' : ''));
         chip.setAttribute('role', 'listitem');
