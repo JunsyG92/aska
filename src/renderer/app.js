@@ -1904,6 +1904,21 @@
     else if (sel.source === 'clipboard') setStatus(t('selection.fromClipboard'));
     else setStatus('');
   });
+  // A bot's own shortcut (or "aska --bot=<id>"): a tab on that bot, the
+  // current one when it is empty and idle, else a new one. Nothing is sent.
+  api.onOpenBot(async (req) => {
+    const id = req && typeof req.bot === 'string' ? req.bot : null;
+    if (!id || !bots.some((b) => b.id === id)) return;
+    if (view === 'settings' && !window.AskaSettings.requestClose()) return; // unsaved settings: they stay
+    if (view === 'history') await showHistory(false);
+    if (view === 'tasks') await showTasks(false);
+    if (menuOpen) closeModelMenu();
+    if (pendingTrust) return; // an approval waiting: left as is
+    setMini(false);
+    if (turnCount || running || input.value.trim()) await newTab();
+    if (botId !== id) setBot(id, true);
+    input.focus();
+  });
   api.onUnread(setUnread);
   $('pin-btn').addEventListener('click', () => { setPinned(!pinned, true); input.focus(); });
   api.onWillHide(() => {

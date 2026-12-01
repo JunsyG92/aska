@@ -88,6 +88,7 @@ contextBridge.exposeInMainWorld('aska', {
   onOpenSettings: on('aska:open-settings'),
   onOpenTasks: on('aska:open-tasks'),
   onSelection: on('aska:selection'),
+  onOpenBot: on('aska:open-bot'),
   onUnread: on('aska:unread'),
   onTabs: on('aska:tabs'),
   onTask: on('aska:task'),

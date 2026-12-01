@@ -20,7 +20,7 @@ const { buildId, runningInstance } = require('./build');
 const { createTray } = require('./tray');
 const { readSelection, quoteSelection, MAX_CHARS: MAX_SELECTION } = require('./selection');
 const { keyLabels, ACTIONS } = require('./keys');
-const { settingsView, validateSettings, mergeConfig } = require('./settings');
+const { settingsView, validateSettings, mergeConfig, normalizeAccelerator } = require('./settings');
 const gnome = require('./gnome');
 const { LANGUAGES } = require('../i18n');
 const { wantsCliOutput, printCli } = require('../cli');
@@ -632,6 +632,36 @@ function registerShortcut() {
   if (cfg.selectionShortcut && !selectionShortcutOk) {
     warnings.push(t('app.selectionShortcutUnavailable', { shortcut: cfg.selectionShortcut }));
   }
+  // A bot's own shortcut (bot.json "shortcut"): Aska opens on that bot. One
+  // taken by Aska or by another bot is left out, and said.
+  // Registered again after a change: the warnings of the previous time go away.
+  if (botShortcutWarnings.size) warnings = warnings.filter((w) => !botShortcutWarnings.has(w));
+  botShortcutWarnings.clear();
+  const taken = new Set([cfg.shortcut, cfg.selectionShortcut].filter(Boolean));
+  for (const b of Object.values(bots)) {
+    if (!b.shortcut) continue;
+    if (taken.has(b.shortcut) || !register(b.shortcut, () => openBot(b.id))) {
+      const w = t('app.botShortcutUnavailable', { shortcut: b.shortcut, bot: b.label, id: b.id });
+      botShortcutWarnings.add(w);
+      warnings.push(w);
+      continue;
+    }
+    taken.add(b.shortcut);
+  }
+  botShortcuts = shortcutKey();
+}
+
+// The bots' shortcuts as registered: registered again only when they change.
+let botShortcuts = '';
+const botShortcutWarnings = new Set();
+const shortcutKey = () => Object.values(bots).filter((b) => b.shortcut).map((b) => `${b.id}=${b.shortcut}`).sort().join(',');
+
+// A bot's shortcut, or "aska --bot=<id>": the window shows up with a tab on
+// that bot (the current one when empty, else a new one). Nothing is sent.
+function openBot(id) {
+  if (!win || win.isDestroyed() || !Object.hasOwn(bots, id)) return;
+  showWindow();
+  win.webContents.send('aska:open-bot', { bot: id });
 }
 
 // "Ask about the selection": the window shows up with the selected text quoted
@@ -1285,6 +1315,13 @@ function registerIpc() {
     if (!bot) return { errors: { _: t('errors.unknownBot') } };
     if (req.values && req.values.enabled === false && botBusy(id)) return { errors: { enabled: t('bots.busy', { bot: bot.label }) } };
     if (req.values && req.values.enabled === false && botInTask(id)) return { errors: { enabled: t('bots.inTask', { bot: bot.label }) } };
+    // Its shortcut: not one of Aska's, nor another bot's.
+    if (req.values && typeof req.values.shortcut === 'string' && req.values.shortcut) {
+      const accel = normalizeAccelerator(req.values.shortcut);
+      const other = Object.values(bots).find((b) => b.id !== id && b.shortcut === accel);
+      if (accel && (accel === cfg.shortcut || accel === cfg.selectionShortcut)) return { errors: { shortcut: t('settings.errors.botShortcutAska') } };
+      if (other) return { errors: { shortcut: t('settings.errors.botShortcutTaken', { bot: other.label }) } };
+    }
     const r = saveBot(bot.dir, req.values, { agents, allowAutoMode: cfg.allowAutoMode });
     if (r.errors) return r;
     reloadBots();
@@ -2060,6 +2097,8 @@ function reloadBots() {
   bots = r.bots;
   offBots = r.off;
   pushTabs();
+  // A bot's shortcut added, changed or removed (settings, files): registered again.
+  if (app.isReady() && shortcutKey() !== botShortcuts) registerShortcut();
 }
 
 // ---------- lifecycle ----------
@@ -2074,6 +2113,12 @@ if (wantsCliOutput(argv)) {
 const wants = (flag) => argv.includes(flag);
 
 const APP_FLAGS = ['--toggle', '--selection', '--hidden', '--reload', '--restart', '--replaced', '--quit', '--no-autostart'];
+// "aska --bot=trad": opens Aska on that bot (a desktop shortcut, on Wayland).
+const botArg = (list) => {
+  const a = list.find((x) => typeof x === 'string' && x.startsWith('--bot='));
+  const id = a ? a.slice(6) : '';
+  return /^[a-z][a-z0-9_-]{0,31}$/.test(id) ? id : null;
+};
 
 // Replaces the running instance: a helper instance sends it "--quit"
 // (understood even by old versions), then we relaunch in its place.
@@ -2081,7 +2126,7 @@ const APP_FLAGS = ['--toggle', '--selection', '--hidden', '--reload', '--restart
 function replaceRunningInstance() {
   const { spawn } = require('child_process');
   const root = app.getAppPath();
-  const chromiumFlags = argv.filter((a) => a.startsWith('--') && !APP_FLAGS.includes(a));
+  const chromiumFlags = argv.filter((a) => a.startsWith('--') && !APP_FLAGS.includes(a) && !a.startsWith('--bot='));
   spawn(process.execPath, [...chromiumFlags, root, '--quit'], { detached: true, stdio: 'ignore', env: process.env }).unref();
   setTimeout(() => {
     const userArgs = argv.filter((a) => APP_FLAGS.includes(a) && a !== '--restart');
@@ -2144,6 +2189,8 @@ if (process.platform === 'win32' && wants('--install-shortcuts')) {
       app.quit();
     } else if (secondArgv.includes('--selection')) {
       askAboutSelection();
+    } else if (botArg(secondArgv)) {
+      openBot(botArg(secondArgv));
     } else if (secondArgv.includes('--reload')) {
       loadEverything();
       registerShortcut();
@@ -2178,6 +2225,7 @@ if (process.platform === 'win32' && wants('--install-shortcuts')) {
     setupTray();
     win.webContents.once('did-finish-load', () => {
       if (wants('--selection')) askAboutSelection();
+      else if (botArg(argv)) openBot(botArg(argv));
       else if (!wants('--hidden')) showWindow();
     });
   });

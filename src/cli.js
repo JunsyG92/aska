@@ -115,6 +115,7 @@ function helpText(stream = process.stdout, env = process.env) {
     s.bold(t('cli.options')),
     row('--toggle', t('cli.toggle')),
     row('--selection', t('cli.selection')),
+    row('--bot=<id>', t('cli.bot')),
     row('--hidden', t('cli.hidden')),
     row('--reload', t('cli.reload')),
     row('--restart', t('cli.restart')),
@@ -183,7 +184,7 @@ function helpText(stream = process.stdout, env = process.env) {
   const bots = Object.values(b.bots);
   if (bots.length) {
     lines.push('', s.bold(t('cli.bots')));
-    for (const x of bots) lines.push(row('@' + x.id, `${x.label}  ${s.dim([x.agent, MODES[x.mode].label, x.model].filter(Boolean).join(' · '))}`));
+    for (const x of bots) lines.push(row('@' + x.id, `${x.label}  ${s.dim([x.agent, MODES[x.mode].label, x.model, x.shortcut ? accel(x.shortcut) : null].filter(Boolean).join(' · '))}`));
   }
   // Tasks not finished yet (read only: the files stay as they are).
   const open = openTasks(P.tasks, !!instance);

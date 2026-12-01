@@ -73,12 +73,15 @@
     e.preventDefault();
     e.stopImmediatePropagation();
     if (MODIFIER_KEYS.includes(e.key)) return; // wait for the actual key
-    if (capture.kind === 'global') {
+    if (capture.kind === 'global' || capture.kind === 'bot') {
       // Esc alone cancels; a global shortcut is never a plain Esc.
       if (e.key !== 'Escape' || e.ctrlKey || e.altKey || e.metaKey) {
         const combo = globalCombo(e);
         if (!combo) return; // key not usable for a global shortcut: wait for another
-        draft[capture.key] = combo;
+        if (capture.kind === 'bot') {
+          const b = botList().find((x) => x.id === capture.botId);
+          if (b) draftOf(b).shortcut = combo;
+        } else draft[capture.key] = combo;
       }
     } else {
       // In the window, Esc can be a shortcut too: the "Cancel" button stops the capture.
@@ -124,6 +127,7 @@
           remote: b.remote || 'ask',
           memoryOn: b.memoryOn !== false,
           starters: (b.starters || []).join('\n'),
+          shortcut: b.shortcut || '',
           autoCopy: b.autoCopy === true,
           soul: b.soul,
           memory: b.memory || '',
@@ -689,6 +693,7 @@
         ...(d.maxMode === 'read' ? [] : [field(t('settings.bots.remote'), remoteSelect, { hint: t(d.remote === 'auto' ? 'settings.bots.remoteAutoHint' : 'settings.bots.remoteAskHint'), error: errs.remote })]),
         wide(field(t('settings.bots.soul'), soulBox, { hint: t('settings.bots.soulHint'), error: errs.soul })),
         wide(field(t('settings.bots.starters'), startersInput(d.starters, (v) => { d.starters = v; }, 'bot-starters'), { hint: t('settings.bots.startersHint'), error: errs.starters })),
+        field(t('settings.bots.shortcut'), botShortcutBox(b, d), { hint: t('settings.bots.shortcutHint', { id: b.id }), error: errs.shortcut }),
         field(t('settings.bots.autoCopy'), toggle(d.autoCopy, (v) => { d.autoCopy = v; }), { hint: t('settings.bots.autoCopyHint'), error: errs.autoCopy }),
         field(t('settings.bots.memoryOn'), toggle(d.memoryOn, (v) => { d.memoryOn = v; render(); }), { hint: t(d.memoryOn ? 'settings.bots.memoryOnHint' : 'settings.bots.memoryOffHint'), error: errs.memoryOn }),
         ...(d.memoryOn ? [wide(field(t('settings.bots.memory'), memoryBox, { hint: t('settings.bots.memoryHint'), error: errs.memory }))] : []),
@@ -779,6 +784,35 @@
       render();
     });
     return b;
+  }
+
+  // A bot's global shortcut: recorded as Aska's own ones, cleared with ×.
+  function botShortcutBox(b, d) {
+    const box = el('div', 'set-keys');
+    const recording = capture && capture.kind === 'bot' && capture.botId === b.id;
+    const btn = el('button', 'set-kbd' + (recording ? ' recording' : ''), recording ? t('settings.record') : label(d.shortcut));
+    btn.type = 'button';
+    btn.title = t('settings.change');
+    btn.dataset.action = 'bot-shortcut';
+    btn.addEventListener('click', () => {
+      capture = { kind: 'bot', botId: b.id };
+      render();
+    });
+    box.append(btn);
+    if (recording) box.append(cancelRecordButton());
+    if (d.shortcut && !recording) {
+      const clear = el('button', 'set-icon', '×');
+      clear.type = 'button';
+      clear.title = t('settings.clear');
+      clear.setAttribute('aria-label', t('settings.clear'));
+      clear.addEventListener('click', () => {
+        d.shortcut = '';
+        armedClose = false;
+        render();
+      });
+      box.append(clear);
+    }
+    return box;
   }
 
   // A global shortcut: "shortcut" (show / hide) or "selectionShortcut" (ask about the selection).

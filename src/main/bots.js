@@ -13,6 +13,7 @@ const { MODE_ORDER, isModel, buildInvocation, fitInvocation, grantable } = requi
 const { avatarColor, SHAPES, EMBLEMS } = require('../renderer/avatar');
 const { buildContextPrompt, HISTORY_CHARS } = require('./conversations');
 const { t } = require('../i18n');
+const { normalizeAccelerator } = require('./settings');
 
 const ID_RE = /^[a-z][a-z0-9_-]{0,31}$/; // same rule as the agents
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -27,8 +28,8 @@ const TOPIC_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const TOPICS_MAX = 20;
 const TOPIC_MAX = 20000; // characters of one topic note
 const MAX_BOTS = 50;
-// Fields of later versions (shortcut, fallbackAgent) and unknown keys are
-// accepted and ignored: a bot.json written for a newer Aska still loads.
+// Fields of later versions (fallbackAgent) and unknown keys are accepted and
+// ignored: a bot.json written for a newer Aska still loads.
 const STARTERS_MAX = 3; // suggested first requests, shown in an empty tab
 const STARTER_MAX = 200; // characters of one
 
@@ -161,6 +162,7 @@ function loadBot(dir, id, { agents, allowAutoMode, home }, warn) {
     memoryOn: true,
     starters: [],
     autoCopy: false,
+    shortcut: null, // global shortcut that opens Aska on this bot ("Control+Alt+T")
     avatar: {},
     soul: '',
     memory: '',
@@ -230,6 +232,11 @@ function loadBot(dir, id, { agents, allowAutoMode, home }, warn) {
     if (u.output && typeof u.output === 'object' && !Array.isArray(u.output) && (u.output.autoCopy === undefined || typeof u.output.autoCopy === 'boolean')) {
       bot.autoCopy = u.output.autoCopy === true;
     } else bad('output');
+  }
+  if (u.shortcut !== undefined && u.shortcut !== false && u.shortcut !== null) {
+    const accel = normalizeAccelerator(u.shortcut);
+    if (accel) bot.shortcut = accel;
+    else bad('shortcut');
   }
   if (u.memory === false) bot.memoryOn = false;
   else if (u.memory !== undefined && u.memory !== true) bad('memory');
@@ -398,6 +405,14 @@ function saveBot(dir, values, { agents = {}, allowAutoMode = false } = {}) {
     if (!Array.isArray(v.allow) || r.refused.length) errors.allow = t('bots.edit.allow', { commands: r.refused.join(', ') });
     else if (r.allow.length) raw.allow = r.allow;
     else delete raw.allow;
+  }
+  if ('shortcut' in v) {
+    if (v.shortcut === '' || v.shortcut === false || v.shortcut === null) delete raw.shortcut;
+    else {
+      const accel = normalizeAccelerator(v.shortcut);
+      if (accel) raw.shortcut = accel;
+      else errors.shortcut = t('settings.errors.globalShortcut');
+    }
   }
   if ('starters' in v) {
     const st = cleanStarters(v.starters);
