@@ -1230,6 +1230,62 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     await page.waitForSelector('#settings', { state: 'hidden' });
     await page.evaluate(() => window.aska.saveBot('trad', { memory: '' })); // the next checks expect no memory
 
+    // ---------- settings: schedules ("run now", read-only), and /schedule ----------
+    await page.keyboard.press('Control+,');
+    await page.waitForSelector('#settings:not([hidden]) .set-section');
+    await page.click('.set-tab[data-page="bots"]');
+    await page.click('.set-bot[data-bot="trad"]');
+    await page.click('[data-action="schedule-add"]');
+    await page.waitForSelector('.set-schedule');
+    assert.equal(await page.isDisabled('[data-action="schedule-run"]'), true, 'saved first');
+    await page.click('.set-btn.primary:has-text("Enregistrer")');
+    await page.waitForSelector('.set-row .set-error');
+    assert.match(await page.textContent('.set-row .set-error'), /une demande de 1 à 4000 caractères/);
+    assert.equal(botJson().schedules, undefined, 'nothing written');
+    await page.fill('[data-focus-key="schedule-prompt-0"]', 'Traduis le mot du jour');
+    await page.selectOption('[data-focus-key="schedule-day-0"]', 'monday');
+    await page.fill('[data-focus-key="schedule-time-0"]', '08:30');
+    await saveSettings();
+    assert.deepEqual(botJson().schedules, [{ id: 'traduis-le-mot-du-jour', when: 'monday 08:30', prompt: 'Traduis le mot du jour' }]);
+    await page.waitForSelector('.set-schedule .set-unit');
+    assert.match(await page.textContent('.set-schedule .set-unit'), /prochaine : lun\. .*08:30/);
+    await page.selectOption('[data-focus-key="schedule-day-0"]', 'every');
+    await page.waitForSelector('[data-focus-key="schedule-every-0"]');
+    await page.selectOption('[data-focus-key="schedule-every-0"]', '4h');
+    assert.equal(await page.isDisabled('[data-action="schedule-run"]'), true, 'changed: saved first');
+    await saveSettings();
+    assert.equal(botJson().schedules[0].when, 'every 4h');
+    await page.locator('.set-schedule').scrollIntoViewIfNeeded();
+    await shot('26-settings-schedules-light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForTimeout(250);
+    await shot('26-settings-schedules-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    const runNowFrom = calls().length;
+    await page.click('[data-action="schedule-run"]');
+    await page.waitForFunction(() => /Lancée : la réponse arrivera/.test(document.querySelector('#settings .set-message').textContent));
+    for (let i = 0; i < 100 && !(await page.evaluate(() => window.aska.getState())).inbox; i++) await page.waitForTimeout(100);
+    const runNow = calls().slice(runNowFrom).filter((c) => /Traduis le mot du jour/.test(c.stdin || ''));
+    assert.equal(runNow.length, 1);
+    assert.ok(runNow[0].args.includes('plan') && !runNow[0].args.includes('--allowedTools'), 'read-only, although the bot may edit');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#settings', { state: 'hidden' });
+    // "/schedule": what it would do, then Enter again; the list.
+    await send('/schedule @trad demain 09:00 x');
+    await page.waitForFunction(() => /\/schedule @bot weekdays 09:00 texte/.test(document.getElementById('status').textContent));
+    await send('/programme @trad weekdays 9:00 Dis bonjour');
+    await page.waitForFunction(() => /Entrée à nouveau pour programmer @trad, weekdays 09:00, en lecture seule/.test(document.getElementById('status').textContent));
+    assert.equal(botJson().schedules.length, 1, 'nothing written yet');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /@trad programmé/.test(document.getElementById('status').textContent));
+    assert.deepEqual(botJson().schedules[1], { id: 'dis-bonjour', when: 'weekdays 09:00', prompt: 'Dis bonjour' });
+    await send('/schedule');
+    await page.waitForFunction(() => /@trad · every 4h \(prochaine : [\s\S]*@trad · weekdays 09:00[\s\S]*Dis bonjour/.test(document.getElementById('notice').textContent));
+    // Cleaned: the next checks start without any.
+    assert.ok((await page.evaluate(() => window.aska.saveBot('trad', { schedules: [] }))).bots);
+    for (const c of (await page.evaluate(() => window.aska.listConversations())).filter((x) => x.title === 'Traduis le mot du jour')) await page.evaluate((id) => window.aska.deleteConversation(id), c.id);
+    await page.waitForFunction(() => document.getElementById('hist-btn').dataset.count === undefined);
+
     // ---------- remote actions: confirmed before the request ----------
     assert.ok((await page.evaluate(() => window.aska.saveBot('trad', { allow: ['git add', 'git push'] }))).bots);
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('aska:new-conversation'));
@@ -1333,7 +1389,7 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     assert.ok(samePath(schedCalls[0].cwd, fs.realpathSync(botProject)), 'in the folder of the bot');
     assert.equal(await page.locator('.tab').count(), schedTabs, 'the tabs do not move');
     assert.equal(await turns(), schedTurns, 'nor the conversation on screen');
-    const schedAudit = fs.readFileSync(P.audit, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.schedule);
+    const schedAudit = fs.readFileSync(P.audit, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.schedule && e.schedule.startsWith('projet/'));
     assert.deepEqual(schedAudit.map((e) => [e.schedule, e.mode, e.result]).sort(), [['projet/panne', 'read', 'refused'], ['projet/rappel', 'read', 'exit']]);
     assert.equal(schedAudit.find((e) => e.schedule === 'projet/rappel').conversation, scheduledConv.id);
     // To see: notified, counted, first in the history, the failure said.

@@ -22,6 +22,7 @@
     { name: 'copy' },
     { name: 'history' },
     { name: 'remember', aliases: ['retiens'], arg: 'text', required: true },
+    { name: 'schedule', aliases: ['programme'], arg: 'schedule' },
     { name: 'tasks', aliases: ['tache'] },
     { name: 'settings' },
     { name: 'pin' },

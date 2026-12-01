@@ -51,6 +51,7 @@
   let botId = null; // bot of the active tab (null: the agent alone)
   let modelOverride; // model picked by hand while a bot brings its own (undefined: none)
   let closeArmed = null; // working tab waiting for the close confirmation
+  let scheduleArmed = null; // text of a /schedule waiting for a second Enter
   let wide = false; // large view: 70 % of the screen, as soon as the agent answers
   const wideChoice = new Map(); // conversation id -> large view chosen (true) or refused (false) by hand
   let lastPrompt = ''; // last request of the active conversation, for /retry
@@ -1231,6 +1232,27 @@
         done();
         applyState(res.state);
         return setStatus(t('commands.remembered', { bot: b.label }), 'ok');
+      }
+      case 'schedule': {
+        // Alone: the list. With a text: what it would do, then Enter again to write it.
+        if (!arg) {
+          done();
+          const list = await api.listSchedules();
+          if (!list.length) return setStatus(t('commands.noSchedule'));
+          const line = (x) => `@${x.bot} · ${x.when}${x.next ? ` (${t('commands.scheduleNext', { next: x.next })})` : ` (${t('commands.scheduleOff')})`}\n  ${x.prompt.slice(0, 120)}`;
+          return showNotice(list.map(line).join('\n'));
+        }
+        const key = `${botId || ''} ${arg}`;
+        const confirmed = scheduleArmed === key;
+        const res = await api.addSchedule(arg, botId, confirmed);
+        scheduleArmed = null;
+        if (res.error) return setStatus(res.error, 'err');
+        if (res.confirm) {
+          scheduleArmed = key;
+          return setStatus(t('commands.scheduleConfirm', { bot: res.bot, when: res.when }));
+        }
+        done();
+        return setStatus(t('commands.scheduleAdded', { bot: res.bot, next: res.next || res.when }), 'ok');
       }
       case 'pin':
         done();

@@ -186,6 +186,12 @@ function helpText(stream = process.stdout, env = process.env) {
     lines.push('', s.bold(t('cli.bots')));
     for (const x of bots) lines.push(row('@' + x.id, `${x.label}  ${s.dim([x.agent, MODES[x.mode].label, x.model, x.shortcut ? accel(x.shortcut) : null].filter(Boolean).join(' · '))}`));
   }
+  // Scheduled requests of the bots (the ones turned on).
+  const planned = bots.flatMap((x) => x.schedules.filter((z) => z.enabled).map((z) => ({ bot: x.id, ...z })));
+  if (planned.length) {
+    lines.push('', s.bold(t('cli.schedules')));
+    for (const z of planned) lines.push(row('@' + z.bot, `${z.when}  ${s.dim(z.prompt.replace(/\s+/g, ' ').slice(0, 60))}`));
+  }
   // Tasks not finished yet (read only: the files stay as they are).
   const open = openTasks(P.tasks, !!instance);
   if (open.length) {
