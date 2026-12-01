@@ -27,7 +27,7 @@ function results(conversations, tasks, labelOf) {
   for (const c of conversations) {
     if (!c.scheduled) continue;
     const bot = c.scheduled.split('/')[0];
-    list.push({ kind: 'schedule', id: c.id, bot, label: labelOf(bot), text: c.title, at: c.updatedAt, toSee: c.toSee === true, status: c.failed ? 'failed' : 'done' });
+    list.push({ kind: 'schedule', id: c.id, bot, label: labelOf(bot), text: c.title, at: c.updatedAt, toSee: c.toSee === true, status: c.failed ? 'failed' : c.stopped ? 'stopped' : 'done' });
   }
   for (const x of tasks) {
     const review = !!x.proposal;

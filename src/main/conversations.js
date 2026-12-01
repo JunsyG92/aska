@@ -53,6 +53,7 @@ function summaryOf(c) {
     scheduled: scheduleOf(c),
     toSee: !!scheduleOf(c) && c.unread === true,
     failed: !!scheduleOf(c) && c.turns[c.turns.length - 1].status === 'error',
+    stopped: !!scheduleOf(c) && c.turns[c.turns.length - 1].status === 'cancel',
   };
 }
 

@@ -1739,6 +1739,7 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     await page.click('.bd-block:first-of-type .bd-row[data-kind="schedule"] .set-btn');
     await page.waitForFunction(() => document.getElementById('mode-bots').dataset.count === '1');
     assert.equal(await page.locator('.bd-row[data-kind="tab"]').count(), 1, 'the tab still works');
+    await page.waitForFunction(() => /Veille.*arrêté/.test(document.querySelector('.bd-block:last-of-type').textContent));
     // A click leads to the tab; stopped from there as usual.
     await page.click('.bd-row[data-kind="tab"] .bd-main');
     await page.waitForSelector('#bots-view', { state: 'hidden' });
