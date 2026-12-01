@@ -268,6 +268,7 @@ Each bot is a folder in `~/.aska/bots/<id>/` (`%USERPROFILE%\.aska\bots\<id>\` o
 | Field | Meaning |
 | --- | --- |
 | `agent` | agent it runs on (required; it must be installed and enabled) |
+| `fallbackAgent` | agent that takes over when `agent` is unknown, disabled or not installed on this computer; said when the bot loads, when it is picked and in `aska --help`. **Reading and editing only**: never the allowed commands nor `auto`, in tabs as in tasks, and with the fallback agent's own model. The bot's files and settings do not change; never exported |
 | `label`, `description` | name shown (24 characters) and description in the `@` list |
 | `model` | model used on its own agent (a model picked by hand holds for the tab only) |
 | `mode`, `maxMode` | starting mode and ceiling, `read` by default; `auto` needs `"allowAutoMode": true` and is never the starting mode. A bot can never change its own ceiling (`~/.aska` is out of reach of every write mode) |

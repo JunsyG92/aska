@@ -34,11 +34,16 @@ function checkTempBot(spec, n, { bots, agents, allowAutoMode = false, defaultAge
   if (!agent || !agent.binPath) return { error: t('tasks.badAgent', { n, bot: label }) };
   const soul = source ? source.soul : typeof spec.soul === 'string' ? spec.soul.trim() : '';
   if (!soul || soul.length > SOUL_MAX || soul.includes('\0')) return { error: t('tasks.badTempBot', { n, error: t('bots.edit.soulTooLong', { length: soul.length, max: SOUL_MAX }) }) };
-  const maxMode = spec.maxMode === undefined ? (source ? source.maxMode : 'read') : spec.maxMode;
+  let maxMode = spec.maxMode === undefined ? (source ? source.maxMode : 'read') : spec.maxMode;
   if (!MODE_ORDER.includes(maxMode) || (maxMode === 'auto' && !allowAutoMode)) return { error: t('tasks.badTempBot', { n, error: t('bots.edit.maxMode') }) };
   const r = cleanAllow(spec.allow === undefined ? (source ? source.allow : []) : spec.allow);
   if (r.refused.length || (spec.allow !== undefined && !Array.isArray(spec.allow))) {
     return { error: t('tasks.badTempBot', { n, error: t('bots.edit.allow', { commands: r.refused.join(', ') }) }) };
+  }
+  // A copy of a bot run by its fallback agent: the same limits, whatever the plan asks.
+  if (source && source.fallbackFor) {
+    r.allow = [];
+    if (maxMode === 'auto') maxMode = 'edit';
   }
   const emblem = typeof spec.emblem === 'string' && (spec.emblem === 'none' || EMBLEMS.includes(spec.emblem)) ? spec.emblem : undefined;
   return {

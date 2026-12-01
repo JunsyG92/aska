@@ -1219,3 +1219,47 @@ test('avatar drawn by the agent: prompt, the SVG cleaned, kept instead of the pi
   if (POSIX) assert.equal(fs.statSync(path.join(dir, 'avatar.svg')).mode & 0o777, 0o600);
   assert.match(load(root).bots.coach.image, /^data:image\/svg\+xml/);
 });
+
+test('fallbackAgent: takes over a missing agent, without commands nor auto; the files stay as they are', () => {
+  const { ownOf, exportBot, botSheets, saveBot } = require('../src/main/bots');
+  const { checkTempBot } = require('../src/main/tasks/bots');
+  const root = tmp();
+  const json = { agent: 'claude', fallbackAgent: 'codex', label: 'Dev', model: 'haiku', mode: 'edit', maxMode: 'auto', allow: ['git commit'], remote: 'auto' };
+  const dir = makeBot(root, 'dev', json);
+  const write = (x) => fs.writeFileSync(path.join(dir, 'bot.json'), JSON.stringify(x), { mode: 0o600 });
+  const withBins = (bins) => Object.fromEntries(Object.entries(resolveAgents({}).agents).map(([id, a]) => [id, { ...a, binPath: bins.includes(id) ? '/bin/' + id : null }]));
+  const on = (bins) => load(root, { agents: withBins(bins), allowAutoMode: true });
+  // Its own agent is there: nothing changes.
+  const normal = on(['claude', 'codex']);
+  assert.deepEqual([normal.bots.dev.agent, normal.bots.dev.maxMode, normal.bots.dev.allow, normal.bots.dev.fallbackFor], ['claude', 'auto', ['git commit'], undefined]);
+  assert.deepEqual(normal.warnings, []);
+  // Not looked for (no binPath): no fallback either.
+  assert.equal(load(root, { allowAutoMode: true }).bots.dev.agent, 'claude');
+  // Missing: the fallback, reduced, with a message.
+  const r = on(['codex']);
+  const b = r.bots.dev;
+  assert.deepEqual([b.agent, b.fallbackFor, b.model, b.mode, b.maxMode, b.allow], ['codex', 'Claude', undefined, 'edit', 'edit', []]);
+  warned(r, /Claude is not available here, Codex takes over/);
+  // Disabled or unknown: the same.
+  const rest = withBins(['codex']);
+  delete rest.claude;
+  assert.equal(load(root, { agents: rest }).bots.dev.agent, 'codex');
+  // An agent that only reads brings the starting mode down.
+  write({ ...json, fallbackAgent: 'ollama' });
+  assert.deepEqual([on(['ollama']).bots.dev.agent, on(['ollama']).bots.dev.mode], ['ollama', 'read']);
+  // The fallback is missing too: as without it.
+  assert.equal(on([]).bots.dev.agent, 'claude');
+  write({ ...json, fallbackAgent: 3 });
+  warned(on(['codex']), /fallbackAgent/);
+  write(json);
+  // Settings, export and bot maker: what the files say.
+  assert.deepEqual([ownOf(b).agent, ownOf(b).model, ownOf(b).maxMode, ownOf(b).allow], ['claude', 'haiku', 'auto', ['git commit']]);
+  const file = JSON.parse(exportBot(b));
+  assert.deepEqual([file.agent, file.model, file.maxMode, file.allow], ['claude', 'haiku', 'auto', ['git commit']]);
+  assert.match(botSheets(['@dev'], { dev: b })[0].text, /git commit/);
+  assert.deepEqual(saveBot(dir, { label: 'Dev 2' }, { agents: withBins(['codex']), allowAutoMode: true }), {});
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'bot.json'), 'utf8')), { ...json, label: 'Dev 2' });
+  // A copy in a task cannot get back what the fallback does not have.
+  const { temp } = checkTempBot({ copyOf: 'dev', maxMode: 'auto', allow: ['git push'] }, 1, { bots: r.bots, agents: withBins(['codex']), allowAutoMode: true });
+  assert.deepEqual([temp.agent, temp.maxMode, temp.allow, temp.model], ['codex', 'edit', [], undefined]);
+});

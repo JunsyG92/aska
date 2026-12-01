@@ -28,8 +28,7 @@ const TOPIC_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const TOPICS_MAX = 20;
 const TOPIC_MAX = 20000; // characters of one topic note
 const MAX_BOTS = 50;
-// Fields of later versions (fallbackAgent) and unknown keys are accepted and
-// ignored: a bot.json written for a newer Aska still loads.
+// Unknown keys are accepted and ignored: a bot.json written for a newer Aska still loads.
 const STARTERS_MAX = 3; // suggested first requests, shown in an empty tab
 const STARTER_MAX = 200; // characters of one
 
@@ -139,7 +138,19 @@ function loadBot(dir, id, { agents, allowAutoMode, home }, warn) {
   }
   const bad = (field) => warn('badField', { field });
 
-  const agent = typeof u.agent === 'string' && Object.hasOwn(agents, u.agent) ? agents[u.agent] : null;
+  const agentOf = (x) => (typeof x === 'string' && Object.hasOwn(agents, x) ? agents[x] : null);
+  let agent = agentOf(u.agent);
+  // Its agent is unknown, disabled or not installed (binPath null; undefined: not
+  // looked for): "fallbackAgent" takes over, without commands (see own, below).
+  const missing = (a) => !a || a.binPath === null;
+  let fallbackFor = null;
+  if (u.fallbackAgent !== undefined && u.fallbackAgent !== null) {
+    if (typeof u.fallbackAgent !== 'string') bad('fallbackAgent');
+    else if (typeof u.agent === 'string' && missing(agent) && !missing(agentOf(u.fallbackAgent))) {
+      fallbackFor = agent ? agent.label : u.agent;
+      agent = agentOf(u.fallbackAgent);
+    }
+  }
   if (!agent) return refuse('unknownAgent', { agent: String(u.agent ?? '') });
 
   const bot = {
@@ -193,6 +204,15 @@ function loadBot(dir, id, { agents, allowAutoMode, home }, warn) {
     warn('modeAboveMax', { mode: bot.mode, max: bot.maxMode });
     bot.mode = bot.maxMode;
   }
+  if (fallbackFor) {
+    // What the files say, for the settings and the export; what runs is reduced:
+    // reading and editing only, no allowed command, the fallback's own model.
+    bot.fallbackFor = fallbackFor;
+    bot.own = { agent: u.agent, model: bot.model, mode: bot.mode, maxMode: bot.maxMode, allow: cleanAllow(u.allow).allow };
+    bot.model = undefined;
+    if (bot.maxMode === 'auto') bot.maxMode = 'edit';
+    warn('fallback', { agent: fallbackFor, fallback: agent.label });
+  }
   // A mode the agent does not offer (Cursor has no "edit"): the closest one below.
   if (!agent.modes[bot.mode]) {
     const below = MODE_ORDER.slice(0, rank(bot.mode) + 1).filter((m) => agent.modes[m]).pop();
@@ -213,7 +233,7 @@ function loadBot(dir, id, { agents, allowAutoMode, home }, warn) {
   // Commands allowed without asking (writing modes only, see buildInvocation).
   if (u.allow !== undefined) {
     const r = cleanAllow(u.allow);
-    bot.allow = r.allow;
+    if (!fallbackFor) bot.allow = r.allow;
     if (!Array.isArray(u.allow) || r.refused.length) warn('allowRefused', { commands: r.refused.join(', ') || String(u.allow) });
     // Kept, but Copilot cannot be granted the longer ones (see grantable): said, not
     // silently dropped. A CLI that allows no command at all (Codex, Cursor) is said
@@ -812,6 +832,9 @@ function importAvatar(botDir, file, { nativeImage }) {
 const BOT_FILE_MAX = 2 * 1024 * 1024; // bytes of a .askabot file
 const BOT_FILE_VERSION = 1;
 
+/** A bot as its files say, when a fallback agent runs it with fewer rights. */
+const ownOf = (bot) => ({ ...bot, ...bot.own });
+
 /** The avatar picture added by hand, as stored: { type, data } (PNG in base64, SVG as text), or null. */
 function avatarFile(dir) {
   const png = readOwnedFile(path.join(dir, 'avatar.png'), PNG_MAX);
@@ -827,7 +850,8 @@ function avatarFile(dir) {
  * its memory (MEMORY.md and memory/) only when withMemory. Never its folder,
  * nor what was allowed for it on this computer.
  */
-function exportBot(bot, { withMemory = false } = {}) {
+function exportBot(loaded, { withMemory = false } = {}) {
+  const bot = ownOf(loaded);
   const out = {
     askabot: BOT_FILE_VERSION,
     label: bot.label,
@@ -1128,7 +1152,7 @@ function botSheets(texts, bots) {
   return [...ids]
     .filter((id) => id !== MAKER_ID && Object.hasOwn(bots, id))
     .map((id) => {
-      const b = bots[id];
+      const b = ownOf(bots[id]);
       const sheet = { id, label: b.label, description: b.description || '', maxMode: b.maxMode, allow: b.allow || [], soul: b.soul };
       return { source: { kind: 'bot', path: `@${id}` }, title: b.label, text: JSON.stringify(sheet, null, 2) };
     });
@@ -1269,4 +1293,4 @@ function fingerprint(text) {
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 
-module.exports = { exportBot, parseBotFile, writeImported, BOT_FILE_MAX, cleanStarters, STARTERS_MAX, MAKER_ID, botSheets, loadBotFrom, COLOR_RE, isRemote, draftPrompt, parseDraft, DESCRIPTION_MAX, cleanAllow, loadBots, saveBot, createBot, deleteBot, idFromLabel, seedBots, sanitizeSvg, drawPrompt, parseDrawing, svgUrl, keepDrawing, WISH_MAX, importAvatar, clearAvatar, recentEntries, systemText, botBlock, fingerprint, invocationFor, addMemoryEntry, cleanFacts, compactPrompt, parseCompact, replaceMemory, undoMemory, loadTopics, topicsIn, topicDocs, exportMemory, TOPICS_MAX, TOPIC_MAX, SOUL_WARN, SOUL_MAX, MEMORY_MAX, MEMORY_FILE_MAX, ENTRY_MAX };
+module.exports = { ownOf, exportBot, parseBotFile, writeImported, BOT_FILE_MAX, cleanStarters, STARTERS_MAX, MAKER_ID, botSheets, loadBotFrom, COLOR_RE, isRemote, draftPrompt, parseDraft, DESCRIPTION_MAX, cleanAllow, loadBots, saveBot, createBot, deleteBot, idFromLabel, seedBots, sanitizeSvg, drawPrompt, parseDrawing, svgUrl, keepDrawing, WISH_MAX, importAvatar, clearAvatar, recentEntries, systemText, botBlock, fingerprint, invocationFor, addMemoryEntry, cleanFacts, compactPrompt, parseCompact, replaceMemory, undoMemory, loadTopics, topicsIn, topicDocs, exportMemory, TOPICS_MAX, TOPIC_MAX, SOUL_WARN, SOUL_MAX, MEMORY_MAX, MEMORY_FILE_MAX, ENTRY_MAX };
