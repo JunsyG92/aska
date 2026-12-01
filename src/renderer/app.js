@@ -296,6 +296,8 @@
     if (!allowedModes(a).includes(mode)) setMode(allowedModes(a)[0], animate);
     syncModel();
     if (menuOpen) closeModelMenu();
+    const b = bot();
+    if (animate && b && b.hasCommands && b.agent !== id) setStatus(t('commands.botNoCommands', { bot: b.label, agent: a.label }));
   }
 
   // Bot of the tab: its agent, its starting mode and its model. "/agent" then
