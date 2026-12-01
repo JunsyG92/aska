@@ -367,7 +367,7 @@ function publicState() {
     allowAutoMode: cfg.allowAutoMode,
     commands: Object.values(cfg.commands || {}),
     // Public fields only: the personality stays in the main process.
-    bots: Object.values(bots).map((b) => ({ id: b.id, label: b.label, description: b.description, color: b.color, agent: b.agent, fallbackFor: b.fallbackFor, model: b.model, mode: b.mode, maxMode: b.maxMode, avatar: b.avatar, image: b.image, cwd: b.cwd, starters: b.starters, autoCopy: b.autoCopy })),
+    bots: Object.values(bots).map((b) => ({ id: b.id, label: b.label, description: b.description, color: b.color, agent: b.agent, fallbackFor: b.fallbackFor, hasCommands: b.allow.length > 0, model: b.model, mode: b.mode, maxMode: b.maxMode, avatar: b.avatar, image: b.image, cwd: b.cwd, starters: b.starters, autoCopy: b.autoCopy })),
     cwd: tilde(cwd),
     cwdIsScratch: cwd === P.workspace,
     shortcut: shortcutOk ? cfg.shortcut : null,
@@ -919,12 +919,14 @@ function startRun(req, loaded = []) {
   // Remote actions of the bot (push, PR, workflow…), in a writing mode and for
   // a CLI that applies allowed commands: with the "ask" policy, confirmed for
   // this request, always for this folder, or left out ("without").
-  let granted = bot ? bot.allow : [];
-  const remoteCmds = bot && mode !== 'read' ? grantable(agent, bot.allow).filter(isRemote) : [];
+  // Its commands never follow the bot to another agent ("/agent").
+  const own = bot && bot.agent === agent.id ? bot.allow : [];
+  let granted = own;
+  const remoteCmds = mode !== 'read' ? grantable(agent, own).filter(isRemote) : [];
   if (remoteCmds.length && bot.remote !== 'auto' && !trust.isRemoteTrusted(dir.path, bot.id, remoteCmds)) {
     const choice = req.remote;
     if (choice === 'always') trust.addRemote(dir.path, bot.id, remoteCmds);
-    else if (choice === 'without') granted = bot.allow.filter((c) => !isRemote(c));
+    else if (choice === 'without') granted = own.filter((c) => !isRemote(c));
     else if (choice !== 'once') return { needsRemote: true, bot: bot.label, cwd: tilde(dir.path), commands: remoteCmds };
   }
   const remoteGranted = granted.filter(isRemote);

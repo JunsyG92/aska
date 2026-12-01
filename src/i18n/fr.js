@@ -797,6 +797,7 @@ module.exports = {
       unknownBot: 'Bot « @{name} » inconnu : @ liste les bots, @@{name} l’envoie tel quel',
       modeAboveBot: '{bot} est limité à {max} (maxMode dans son bot.json)',
       botAgentMissing: '{bot} utilise {agent}, indisponible ici : {current} le remplace',
+      botNoCommands: "{bot} sur {agent} : ses commandes autorisées ne valent que sur son propre agent",
       botFallback: "{bot} : {agent} est indisponible, {current} le remplace (lecture et édition seulement, sans commandes autorisées)",
       bot: 'Bot : {bot}',
       noBot: 'Sans bot',

@@ -1360,6 +1360,37 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     assert.equal(await page.isHidden('#confirm'), true);
     const lastAudit = fs.readFileSync(P.audit, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1);
     assert.deepEqual(lastAudit.remote, ['git push'], 'the audit log names the remote actions granted');
+    // On another agent than its own ("/agent"): none of its commands, and said.
+    const ownAgent = fs.readFileSync(path.join(P.bots, 'trad', 'bot.json'), 'utf8');
+    const reloadTrad = async (json, agent) => {
+      fs.writeFileSync(path.join(P.bots, 'trad', 'bot.json'), json, { mode: 0o600 });
+      await app.evaluate(({ app }) => app.emit('second-instance', {}, ['--reload']));
+      await page.waitForFunction((x) => window.aska.getState().then((s) => s.bots.some((b) => b.id === 'trad' && b.agent === x)), agent);
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('aska:new-conversation'));
+      await page.waitForFunction(() => document.querySelectorAll('.turn').length === 0);
+      await page.waitForTimeout(200);
+      await send('@trad');
+      await page.waitForFunction((x) => document.getElementById('agent-name').textContent.toLowerCase() === x, agent);
+    };
+    await reloadTrad(JSON.stringify({ ...JSON.parse(ownAgent), agent: 'codex' }), 'codex');
+    await send('/agent claude');
+    await page.waitForFunction(() => /Traducteur 2 sur Claude : ses commandes autorisées ne valent que sur son propre agent/.test(document.getElementById('status').textContent));
+    await send('/mode edit');
+    await page.waitForFunction(() => document.getElementById('mode-name').textContent === 'Édition');
+    await send('Pousse sur un autre agent');
+    await settled('done');
+    const otherCall = calls().at(-1);
+    assert.ok(otherCall.args.includes('acceptEdits') && !otherCall.args.includes('--allowedTools'), 'edits, without its commands');
+    await reloadTrad(ownAgent, 'claude');
+    await send('/mode edit');
+    await send('Bonjour');
+    await settled('done');
+    assert.ok(calls().at(-1).args.includes('--allowedTools'), 'back on its agent');
+    for (let i = 0; i < 2; i++) {
+      const n = await page.locator('.tab').count();
+      await page.keyboard.press('Control+w');
+      await page.waitForFunction((k) => document.querySelectorAll('.tab').length < k, n);
+    }
     await page.keyboard.press('Shift+Tab'); // back to read-only for what follows
 
     // ---------- a bot with its own folder: picking it moves the tab there ----------
