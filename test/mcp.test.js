@@ -10,6 +10,8 @@ const { spawn } = require('child_process');
 
 const mcp = require('../src/main/mcp');
 const { createFilter } = require('../src/main/mcp-proxy');
+const mcpHttp = require('../src/main/mcp-http');
+const fakeHttp = require('./fixtures/fake-mcp-http');
 const { buildInvocation, BUILTIN, resolveAgents } = require('../src/main/agents');
 const { ConversationStore } = require('../src/main/conversations');
 const i18n = require('../src/i18n');
@@ -74,14 +76,16 @@ test('discovery: Aska Link apps and the servers of each CLI, merged by name and 
   assert.deepEqual(byId.hark.env, { HARK_TOKEN: 't' });
   assert.deepEqual(byId.notes.from, ['claude', 'codex']); // same server in two CLIs: once
   assert.equal(byId['hark-codex'].command, 'other'); // another server under a taken name
-  assert.equal(byId.notion.transport, 'http');
   assert.deepEqual(r.cliNames.codex, ['notes', 'hark']);
   assert.ok(r.errors.some((e) => e.includes('broken.json')));
   assert.ok(r.errors.some((e) => e.includes('mcp.json')));
   // The UI never gets the command or its environment.
   const pub = mcp.publicServer(byId.hark);
-  assert.deepEqual(Object.keys(pub).sort(), ['description', 'from', 'id', 'kind', 'name', 'transport', 'usable']);
-  assert.equal(mcp.publicServer(byId.notion).usable, false);
+  assert.deepEqual(Object.keys(pub).sort(), ['description', 'from', 'host', 'id', 'kind', 'name', 'transport', 'usable']);
+  const notion = mcp.publicServer(byId.notion);
+  assert.equal(notion.usable, true);
+  assert.equal(notion.host, 'mcp.notion.com');
+  assert.equal(byId.notion.transport, 'http');
 });
 
 test('discovery: a manifest or a config writable by others is ignored', { skip: process.platform === 'win32' }, () => {
@@ -271,4 +275,95 @@ test('tool list of a server (MCP menu), and a server that does not start', async
   assert.ok(bad.error);
   const silent = await mcp.listTools({ command: process.execPath, args: ['-e', 'setTimeout(() => {}, 5000)'], env: process.env }, { timeoutMs: 300 });
   assert.match(silent.error, /timeout/);
+});
+
+test('remote servers: their type and headers, from each CLI config', () => {
+  const n = (raw) => mcp.normalizeEntry('x', raw, 'claude');
+  assert.equal(n({ type: 'http', url: 'https://a.example/mcp' }).transport, 'http');
+  assert.equal(n({ type: 'sse', url: 'https://a.example/sse' }).transport, 'sse');
+  assert.equal(n({ url: 'https://a.example/mcp' }).transport, 'auto');
+  assert.equal(n({ url: 'file:///etc/passwd' }), null);
+  const codex = n({ url: 'https://a.example/mcp', http_headers: { 'X-Team': 'a' }, env_http_headers: { 'X-Key': 'MY_KEY', 'X-Bad': 'no way' }, bearer_token_env_var: 'TOKEN' });
+  assert.deepEqual(codex.headers, { 'X-Team': 'a' });
+  assert.deepEqual(codex.envHeaders, { 'X-Key': 'MY_KEY' });
+  assert.equal(codex.bearerEnv, 'TOKEN');
+  const claude = n({ type: 'http', url: 'https://a.example/mcp', headers: { Authorization: 'Bearer ${API_KEY}', 'Bad Header': 'x', 'X-Line': 'a\nb' } });
+  assert.deepEqual(claude.headers, { Authorization: 'Bearer ${API_KEY}' });
+
+  const r = mcpHttp.resolveHeaders({ ...claude, headers: { ...claude.headers, 'Content-Type': 'text/plain', 'X-Def': '${NOPE:-d}' } }, { API_KEY: 'k1' });
+  assert.deepEqual(r, { headers: { Authorization: 'Bearer k1', 'X-Def': 'd' }, missing: [] });
+  const r2 = mcpHttp.resolveHeaders(codex, { MY_KEY: 'k2' });
+  assert.deepEqual(r2.headers, { 'X-Team': 'a', 'X-Key': 'k2' });
+  assert.deepEqual(r2.missing, ['TOKEN']);
+});
+
+test('remote servers: tool list over Streamable HTTP (JSON and events) and HTTP+SSE', async () => {
+  for (const events of [false, true]) {
+    const srv = await fakeHttp.start({ events });
+    try {
+      const r = await mcp.listTools({ url: srv.url, headers: {}, transport: 'http' });
+      assert.equal(r.server && r.server.name, 'fake-http', JSON.stringify(r));
+      assert.equal(r.tools.length, 5);
+      // The session id given at initialize goes back with the next messages, then is ended.
+      const after = srv.seen.filter((x) => x.method === 'POST').slice(1);
+      assert.ok(after.length && after.every((x) => x.session === 's1' && x.version === '2025-06-18'));
+      await new Promise((res) => setTimeout(res, 100));
+      assert.ok(srv.seen.some((x) => x.method === 'DELETE' && x.session === 's1'));
+    } finally {
+      await srv.close();
+    }
+  }
+  // The former transport: named, or found when the type is not given.
+  for (const transport of ['sse', 'auto']) {
+    const srv = await fakeHttp.start();
+    try {
+      const r = await mcp.listTools({ url: srv.sseUrl, headers: {}, transport });
+      assert.equal(r.tools && r.tools.length, 5, JSON.stringify(r));
+    } finally {
+      await srv.close();
+    }
+  }
+});
+
+test('remote servers: a key in the headers, and a server that asks for a sign-in', async () => {
+  const srv = await fakeHttp.start({ token: 'k3y' });
+  try {
+    const ok = await mcp.listTools({ url: srv.url, headers: { Authorization: 'Bearer k3y' }, transport: 'http' });
+    assert.equal(ok.tools && ok.tools.length, 5, JSON.stringify(ok));
+    const no = await mcp.listTools({ url: srv.url, headers: {}, transport: 'http' });
+    assert.match(no.error, /401.*sign-in/);
+    const down = await mcp.listTools({ url: 'http://127.0.0.1:9/mcp', headers: {}, transport: 'http' }, { timeoutMs: 5000 });
+    assert.ok(down.error);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('proxy: a remote server behind it, read-only too, its key from the private spec file', async () => {
+  const srv = await fakeHttp.start({ token: 'k3y', events: true });
+  const dir = tmp();
+  const spec = path.join(dir, 'spec.json');
+  write(spec, { name: 'Remote', url: srv.url, headers: { Authorization: 'Bearer k3y' }, transport: 'auto' });
+  const child = spawn(process.execPath, [PROXY, spec], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (d) => (stderr += d));
+  const call = client(child);
+  try {
+    const init = await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } });
+    assert.equal(init.result.serverInfo.name, 'fake-http', stderr);
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+    const list = await call('tools/list', {});
+    assert.deepEqual(list.result.tools.map((x) => x.name), ['search_notes', 'get_note', 'list_clients']);
+    const ok = await call('tools/call', { name: 'get_note', arguments: {} });
+    assert.equal(ok.result.content[0].text, 'called get_note remotely (session s1)');
+    const no = await call('tools/call', { name: 'delete_note', arguments: {} });
+    assert.equal(no.result.isError, true);
+    assert.ok(!srv.seen.some((x) => x.rpc && x.rpc.params && x.rpc.params.name === 'delete_note'));
+  } finally {
+    child.stdin.end();
+  }
+  const code = await new Promise((r) => child.on('close', r));
+  assert.equal(code, 0);
+  assert.ok(srv.seen.some((x) => x.method === 'DELETE'));
+  await srv.close();
 });

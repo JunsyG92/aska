@@ -113,7 +113,12 @@ const mcpServer = (id) => mcpFound.servers.find((s) => s.id === id) || null;
 
 /** How to start a server's real command: { command, args, verbatim, env, cwd } or { error }. */
 function serverLaunch(server) {
-  if (server.transport !== 'stdio') return { error: t('mcp.remote', { name: server.name }) };
+  if (server.transport !== 'stdio') {
+    // A remote server: its headers, with the values taken from the environment.
+    const h = require('./mcp-http').resolveHeaders(server, process.env);
+    if (h.missing.length) return { error: t('mcp.missingVar', { name: server.name, vars: h.missing.join(', ') }) };
+    return { url: server.url, headers: h.headers, transport: server.transport };
+  }
   const r = path.isAbsolute(server.command)
     ? sec.resolveBinary([], { override: server.command })
     : sec.resolveBinary([server.command], { envPath: searchPath() });
@@ -140,9 +145,9 @@ const activeMcp = (conv) => mcp.sanitizeActive(conv.mcp).filter((id) => mcpServe
  * Returns { args, used, unsupported, cleanup } or { error }.
  */
 function prepareMcp(agent, conv, prompt) {
-  const mentioned = mcp.findMentions(prompt, mcpFound.servers.filter((s) => s.transport === 'stdio'));
+  const mentioned = mcp.findMentions(prompt, mcpFound.servers);
   conv.mcp = mcp.sanitizeActive([...activeMcp(conv), ...mentioned]);
-  const active = conv.mcp.map(mcpServer).filter((s) => s && s.transport === 'stdio');
+  const active = conv.mcp.map(mcpServer).filter(Boolean);
   const none = { args: [], used: [], unsupported: [], cleanup() {} };
   if (!mcp.supports(agent.id)) return { ...none, unsupported: active.map((s) => s.name) };
   if (!active.length && !cfg.mcpOnDemand) return none;
@@ -163,7 +168,7 @@ function prepareMcp(agent, conv, prompt) {
         return { error: l.error };
       }
       const spec = path.join(dir, `${s.id}.json`);
-      // The server's environment (keys, often) stays in this private file, out of any command line.
+      // The server's environment or headers (keys, often) stay in this private file, out of any command line.
       sec.writePrivate(spec, JSON.stringify({ name: s.name, ...l }));
       entries.push({ id: s.id, command: process.execPath, args: [MCP_PROXY, spec], env: { ELECTRON_RUN_AS_NODE: '1' } });
     }
@@ -1193,7 +1198,6 @@ function registerIpc() {
     const conv = tabs.active().conv;
     const s = req && typeof req.id === 'string' ? mcpServer(req.id) : null;
     if (!s) return { ...publicState(), error: t('mcp.unknown', { name: String(req && req.id).slice(0, 60) }) };
-    if (req.on === true && s.transport !== 'stdio') return { ...publicState(), error: t('mcp.remote', { name: s.name }) };
     const rest = activeMcp(conv).filter((id) => id !== s.id);
     if (req.on === true && rest.length >= mcp.MAX_ACTIVE) return { ...publicState(), error: t('mcp.tooMany', { max: mcp.MAX_ACTIVE }) };
     conv.mcp = req.on === true ? [...rest, s.id] : rest;
@@ -1207,8 +1211,15 @@ function registerIpc() {
     if (mcpTools.has(s.id)) return mcpTools.get(s.id);
     const l = serverLaunch(s);
     if (l.error) return { error: l.error };
-    const env = { ...sec.setEnvVar(sec.buildEnv(process.env, [], cfg.envPassthrough), 'PATH', searchPath()), ...l.env };
-    const r = await mcp.listTools({ command: l.command, args: l.args, env, cwd: l.cwd || fsRealWorkspace(), verbatim: l.verbatim });
+    const r = l.url
+      ? await mcp.listTools(l)
+      : await mcp.listTools({
+        command: l.command,
+        args: l.args,
+        env: { ...sec.setEnvVar(sec.buildEnv(process.env, [], cfg.envPassthrough), 'PATH', searchPath()), ...l.env },
+        cwd: l.cwd || fsRealWorkspace(),
+        verbatim: l.verbatim,
+      });
     const out = r.error ? { error: t('mcp.toolsFailed', { name: s.name, error: r.error }) } : { tools: mcp.publicTools(r.tools) };
     if (!r.error) mcpTools.set(s.id, out);
     return out;

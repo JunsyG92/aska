@@ -1274,9 +1274,8 @@
 
   // What the menu says under a server: its tools once read, otherwise its description.
   function mcpSub(s) {
-    if (!s.usable) return { text: t('mcp.remote'), cls: 'err' };
     const info = mcpTools.get(s.id);
-    if (info && info.loading) return { text: t('mcp.toolsLoading', { name: s.name }) };
+    if (info && info.loading) return { text: t(s.host ? 'mcp.toolsConnecting' : 'mcp.toolsLoading', { name: s.name }) };
     if (info && info.error) return { text: info.error, cls: 'err' };
     if (info && info.tools) {
       const read = info.tools.filter((x) => x.read);
@@ -1288,7 +1287,7 @@
       if (!read.length) return { text: t('mcp.toolsNone', { name: s.name }), cls: 'err', title };
       return { text: t('mcp.toolsSummary', { read: read.length, total: info.tools.length, names: read.map((x) => x.name).join(', ') }), title };
     }
-    return { text: s.description };
+    return { text: s.description || (s.host ? t('mcp.remote', { host: s.host }) : '') };
   }
 
   function renderMcp(filtered) {
@@ -1318,7 +1317,7 @@
         });
         const subInfo = mcpSub(s);
         const sub = el('div', 'src-sub' + (subInfo.cls ? ' ' + subInfo.cls : ''), subInfo.text);
-        row.title = subInfo.title || (s.usable ? t('mcp.toggleTitle') : t('mcp.remote'));
+        row.title = subInfo.title || t('mcp.toggleTitle');
         row.append(sw, name, tools, sub);
         row.addEventListener('click', () => {
           highlightMcp(i, false);
