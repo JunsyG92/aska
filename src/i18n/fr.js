@@ -58,7 +58,7 @@ module.exports = {
   },
 
   mcp: {
-    remote: '{name} est un serveur MCP distant (URL) : Aska ne sait lancer que les serveurs locaux pour l’instant',
+    missingVar: 'Serveur MCP {name} : sa clé est lue dans {vars}, absente de l’environnement d’Aska',
     notFound: 'Serveur MCP {name} : impossible de lancer « {command} » ({error})',
     prepareFailed: 'Impossible de préparer les serveurs MCP ({error})',
     unsupported: '{agent} ne peut pas recevoir de serveurs MCP d’Aska : cette demande est partie sans {names}. Passez à Claude, Codex ou Copilot pour les utiliser.',
@@ -512,12 +512,13 @@ module.exports = {
       tools: 'Outils',
       toolsTitle: 'Voir les outils que l’agent reçoit (→)',
       toolsLoading: 'Lancement de {name} pour lire ses outils…',
+      toolsConnecting: 'Connexion à {name} pour lire ses outils…',
       toolsSummary: '{read} outils sur {total} pour l’agent (lecture) : {names}',
       toolsNone: 'Aucun outil de lecture : l’agent ne recevrait rien de {name}',
       guessed: 'deviné d’après le nom',
       hidden: 'Cachés (écriture) : {names}',
       from: { app: 'App Aska Link', claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', cursor: 'Cursor' },
-      remote: 'Distant (URL) : pas encore pris en charge',
+      remote: 'Serveur distant ({host})',
       turnedOn: '{name} activé pour cette conversation',
       turnedOff: '{name} coupé',
       used: 'MCP : {names}',

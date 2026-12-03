@@ -6,7 +6,9 @@
 // are left out of the tool list, and a call to them is answered by the proxy
 // with an error, without reaching the server.
 //
-// spec.json (written by Aska, private): { command, args, env, cwd, name }.
+// spec.json (written by Aska, private): { command, args, env, cwd, name } for a
+// local server, or { url, headers, transport, name } for a remote one: the proxy
+// then talks to it over HTTP (mcp-http.js) and the CLI still sees a local server.
 // Messages are JSON-RPC, one per line (the MCP stdio transport).
 
 const fs = require('fs');
@@ -112,6 +114,7 @@ function main(specFile) {
     process.stderr.write(`aska mcp proxy: cannot read ${specFile}: ${e.message}\n`);
     process.exit(2);
   }
+  if (spec.url) return remote(spec);
   const env = { ...process.env, ...(spec.env || {}) };
   if (!(spec.env && spec.env.ELECTRON_RUN_AS_NODE)) delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(spec.command, spec.args || [], {
@@ -145,6 +148,48 @@ function main(specFile) {
     write(child.stdin, o.toServer);
   });
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => child.kill(sig));
+}
+
+// A remote server: the CLI's lines go over HTTP, the server's messages come back as lines.
+function remote(spec) {
+  const log = (m) => process.stderr.write(`aska mcp proxy (${spec.name || 'server'}): ${m}\n`);
+  const filter = createFilter({ name: spec.name, log });
+  const out = (list) => {
+    for (const l of list) process.stdout.write(l + '\n');
+  };
+  const toServer = (list) => {
+    for (const l of list) {
+      let m;
+      try {
+        m = JSON.parse(l);
+      } catch {
+        continue; // not JSON: nothing a server could answer
+      }
+      conn.send(m);
+    }
+  };
+  const conn = require('./mcp-http').connect({
+    url: spec.url,
+    headers: spec.headers || {},
+    transport: spec.transport,
+    onMessage(msg) {
+      const o = filter.fromServer(JSON.stringify(msg));
+      out(o.toClient);
+      toServer(o.toServer);
+    },
+    onClose(e) {
+      if (e) log(e.message);
+      process.exit(e ? 1 : 0);
+    },
+  });
+  lines(process.stdin, (l) => {
+    const o = filter.fromClient(l);
+    out(o.toClient);
+    toServer(o.toServer);
+  });
+  const end = () => conn.close().finally(() => process.exit(0));
+  process.stdin.on('end', end);
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, end);
 }
 
 if (require.main === module) main(process.argv[2]);

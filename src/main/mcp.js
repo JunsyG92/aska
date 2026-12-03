@@ -13,7 +13,8 @@
 //
 // Every server given to an agent runs behind Aska's proxy (mcp-proxy.js), which
 // only shows the agent the tools that read: nothing can be written through a
-// connector yet.
+// connector yet. A remote server (a URL) is reached by the proxy too (see
+// mcp-http.js): the CLI sees a local server either way.
 
 const fs = require('fs');
 const os = require('os');
@@ -35,6 +36,13 @@ function strMap(v) {
 }
 
 /** Server name as an id usable everywhere (tool names "mcp__<id>__…", TOML keys): "My Notes" -> "my-notes". */
+function headerMap(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const out = {};
+  for (const [k, x] of Object.entries(v)) if (/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/.test(k) && isStr(x) && !/[\r\n]/.test(x)) out[k] = x;
+  return out;
+}
+
 function slug(name) {
   const s = String(name).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|-+$/g, '').slice(0, 48);
   return ID_RE.test(s) ? s : null;
@@ -62,8 +70,23 @@ function normalizeEntry(name, raw, from) {
     return { ...base, transport: 'stdio', command: raw.command.trim(), args: strArray(raw.args) || [], env: strMap(raw.env), cwd: isStr(raw.cwd) ? raw.cwd : null };
   }
   const url = raw.url || raw.serverUrl || raw.httpUrl;
-  if (isStr(url) && /^https?:\/\//i.test(url)) return { ...base, transport: 'http', url };
-  return null;
+  if (!isStr(url) || !/^https?:\/\//i.test(url)) return null;
+  try {
+    new URL(url);
+  } catch {
+    return null;
+  }
+  // "sse": the former HTTP+SSE transport; "http"/"streamable-http": the current one;
+  // not given: tried with the current one, then the former.
+  const type = isStr(raw.type) ? raw.type.toLowerCase() : '';
+  const transport = type === 'sse' ? 'sse' : type === 'http' || type === 'streamable-http' || raw.httpUrl ? 'http' : 'auto';
+  // Headers: "headers" (Claude Code, Copilot, Cursor), "http_headers", "env_http_headers"
+  // and "bearer_token_env_var" (Codex). Their values (often keys) stay in the main process.
+  const headers = { ...headerMap(raw.headers), ...headerMap(raw.http_headers) };
+  const envHeaders = {};
+  for (const [k, v] of Object.entries(headerMap(raw.env_http_headers))) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v)) envHeaders[k] = v;
+  const bearerEnv = isStr(raw.bearer_token_env_var) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(raw.bearer_token_env_var) ? raw.bearer_token_env_var : null;
+  return { ...base, transport, url, headers, envHeaders, bearerEnv };
 }
 
 function fromMap(map, from) {
@@ -327,7 +350,8 @@ function publicServer(s) {
     kind: s.kind,
     from: s.from,
     transport: s.transport,
-    usable: s.transport === 'stdio',
+    host: s.url ? new URL(s.url).host : null,
+    usable: true,
   };
 }
 
@@ -459,72 +483,92 @@ function cliArgs(agentId, entries, { cliNames = {}, onDemand = true, files = {} 
 // ---------- talking to a server (tool list) ----------
 
 /**
- * Minimal MCP client over stdio: initialize, then the list of tools (every page).
- * launch: { command, args, env, cwd, verbatim }. Returns { tools, server } or { error }.
+ * A channel to a local server (stdio): { send(msg), close() }, messages to onMessage,
+ * end to onClose(reason).
  */
-function listTools(launch, { timeoutMs = 30000, spawnFn = spawn } = {}) {
-  return new Promise((resolve) => {
-    let child;
-    try {
-      child = spawnFn(launch.command, launch.args, {
-        cwd: launch.cwd || os.homedir(),
-        env: launch.env,
-        shell: false,
-        windowsHide: true,
-        windowsVerbatimArguments: launch.verbatim === true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-    } catch (e) {
-      resolve({ error: e.message });
-      return;
+function stdioChannel(launch, { spawnFn, onMessage, onClose }) {
+  const child = spawnFn(launch.command, launch.args, {
+    cwd: launch.cwd || os.homedir(),
+    env: launch.env,
+    shell: false,
+    windowsHide: true,
+    windowsVerbatimArguments: launch.verbatim === true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let buf = '';
+  let errTail = '';
+  const tail = () => (errTail ? ': ' + errTail.trim().slice(-300) : '');
+  child.on('error', (e) => onClose(e.message));
+  child.on('close', (code) => onClose(`exited (${code})${tail()}`));
+  child.stdin.on('error', () => {});
+  child.stderr.on('data', (d) => (errTail = (errTail + d).slice(-2000)));
+  child.stdout.on('data', (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line) continue;
+      try {
+        onMessage(JSON.parse(line));
+      } catch { /* not JSON */ }
     }
-    let buf = '';
-    let errTail = '';
+  });
+  return {
+    send: (msg) => child.stdin.write(JSON.stringify(msg) + '\n'),
+    close() {
+      try { child.stdin.end(); } catch { /* closed */ }
+      try { child.kill(); } catch { /* exited */ }
+    },
+    tail,
+  };
+}
+
+/**
+ * Minimal MCP client: initialize, then the list of tools (every page).
+ * launch: { command, args, env, cwd, verbatim } for a local server, or
+ * { url, headers, transport } for a remote one (see mcp-http.js).
+ * Returns { tools, server } or { error }.
+ */
+function listTools(launch, { timeoutMs = 30000, spawnFn = spawn, fetchFn } = {}) {
+  return new Promise((resolve) => {
     let done = false;
     let seq = 0;
     const waiting = new Map();
     const tools = [];
     let server = null;
+    let channel = null;
     const finish = (res) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      try { child.stdin.end(); } catch { /* closed */ }
-      try { child.kill(); } catch { /* exited */ }
+      if (channel) Promise.resolve(channel.close()).catch(() => {});
       resolve(res);
     };
-    const timer = setTimeout(() => finish({ error: `timeout (${Math.round(timeoutMs / 1000)} s)${errTail ? ': ' + errTail.trim().slice(-300) : ''}` }), timeoutMs);
-    const send = (msg) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
+    const timer = setTimeout(() => finish({ error: `timeout (${Math.round(timeoutMs / 1000)} s)${channel && channel.tail ? channel.tail() : ''}` }), timeoutMs);
+    const onMessage = (msg) => {
+      if (msg && msg.id !== undefined && waiting.has(msg.id) && (msg.result !== undefined || msg.error !== undefined)) {
+        const res = waiting.get(msg.id);
+        waiting.delete(msg.id);
+        res(msg);
+      }
+    };
+    const onClose = (reason) => finish({ error: String(reason || 'closed') });
+    try {
+      channel = launch.url
+        ? require('./mcp-http').connect({ url: launch.url, headers: launch.headers, transport: launch.transport, onMessage, onClose, ...(fetchFn ? { fetchFn } : {}) })
+        : stdioChannel(launch, { spawnFn, onMessage, onClose });
+    } catch (e) {
+      finish({ error: e.message });
+      return;
+    }
+    const send = (msg) => channel.send({ jsonrpc: '2.0', ...msg });
     const request = (method, params) =>
       new Promise((res) => {
         const id = ++seq;
         waiting.set(id, res);
         send({ id, method, params });
       });
-    child.on('error', (e) => finish({ error: e.message }));
-    child.on('close', (code) => finish({ error: `exited (${code})${errTail ? ': ' + errTail.trim().slice(-300) : ''}` }));
-    child.stdin.on('error', () => {});
-    child.stderr.on('data', (d) => (errTail = (errTail + d).slice(-2000)));
-    child.stdout.on('data', (d) => {
-      buf += d;
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i).trim();
-        buf = buf.slice(i + 1);
-        if (!line) continue;
-        let msg;
-        try {
-          msg = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (msg && msg.id !== undefined && waiting.has(msg.id) && (msg.result !== undefined || msg.error !== undefined)) {
-          const res = waiting.get(msg.id);
-          waiting.delete(msg.id);
-          res(msg);
-        }
-      }
-    });
     (async () => {
       const init = await request('initialize', {
         protocolVersion: '2025-06-18',
@@ -534,7 +578,7 @@ function listTools(launch, { timeoutMs = 30000, spawnFn = spawn } = {}) {
       if (init.error) return finish({ error: String(init.error.message || 'initialize failed') });
       const info = init.result && init.result.serverInfo;
       if (info && typeof info === 'object') server = { name: String(info.name || ''), version: String(info.version || '') };
-      send({ method: 'notifications/initialized' });
+      await send({ method: 'notifications/initialized' });
       let cursor;
       for (let page = 0; page < 20; page++) {
         const r = await request('tools/list', cursor ? { cursor } : {});

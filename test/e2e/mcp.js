@@ -11,6 +11,7 @@ const { _electron: electron } = require('playwright');
 
 const ROOT = path.join(__dirname, '..', '..');
 const FAKE_MCP = path.join(ROOT, 'test', 'fixtures', 'fake-mcp.js');
+const fakeHttp = require(path.join(ROOT, 'test', 'fixtures', 'fake-mcp-http.js'));
 const WIN = process.platform === 'win32';
 const { paths } = require(path.join(ROOT, 'src', 'main', 'config'));
 
@@ -75,12 +76,15 @@ process.stdin.on('end', async () => {
     for (const x of Object.keys(env)) if (x.toUpperCase() === k.toUpperCase()) delete env[x];
     if (v !== undefined) env[k] = v;
   };
+  // A remote server, its key given in a header from Aska's environment.
+  const remoteSrv = await fakeHttp.start({ token: 'r3mote' });
   for (const k of ['XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CURRENT_DESKTOP', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'COPILOT_HOME']) setVar(k);
   if (WIN) {
     setVar('USERPROFILE', home);
     setVar('APPDATA', path.join(home, 'AppData', 'Roaming'));
     setVar('LOCALAPPDATA', path.join(home, 'AppData', 'Local'));
   } else setVar('HOME', home);
+  setVar('REMOTE_KEY', 'r3mote');
   const P = paths(env, home);
   const write = (file, data) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -97,7 +101,7 @@ process.stdin.on('end', async () => {
   write(path.join(home, '.claude.json'), {
     mcpServers: {
       notes: { command: process.execPath, args: [FAKE_MCP], env: { FAKE_SECRET: 's3cret' } },
-      remote: { type: 'http', url: 'https://example.invalid/mcp' },
+      remote: { type: 'http', url: remoteSrv.url, headers: { Authorization: 'Bearer ${REMOTE_KEY}' } },
     },
   });
   const linkDir = WIN ? path.join(home, 'AppData', 'Local', 'aska-link', 'apps') : process.platform === 'darwin'
@@ -141,7 +145,9 @@ process.stdin.on('end', async () => {
     await page.keyboard.press('Control+i');
     await page.waitForSelector('#mcp-menu:not([hidden])');
     assert.deepEqual((await page.locator('.mcp-item .src-name b').allTextContents()).sort(), ['Hark', 'notes', 'remote']);
-    assert.match(await page.textContent('.mcp-item[data-id="remote"] .src-sub'), /Remote/);
+    assert.match(await page.textContent('.mcp-item[data-id="remote"] .src-sub'), /Remote server \(127\.0\.0\.1:/);
+    await page.click('.mcp-item[data-id="remote"] .mcp-tools');
+    await page.waitForFunction(() => /3 of 5 tools/.test(document.querySelector('.mcp-item[data-id="remote"] .src-sub').textContent), null, { timeout: 20000 });
     await page.click('.mcp-item[data-id="hark"] .mcp-tools');
     await page.waitForFunction(() => /3 of 5 tools/.test(document.querySelector('.mcp-item[data-id="hark"] .src-sub').textContent), null, { timeout: 20000 });
     await page.keyboard.press('Escape');
@@ -177,16 +183,29 @@ process.stdin.on('end', async () => {
     const conv = JSON.parse(fs.readFileSync(path.join(convDir, fs.readdirSync(convDir)[0]), 'utf8'));
     assert.deepEqual(conv.mcp, ['hark', 'notes']);
 
+    // A remote server: reached by the proxy over HTTP, with its key, read-only too.
+    await send('/mcp remote');
+    await send('And remotely? ');
+    await done();
+    const out3 = await page.locator('.turn .output').nth(3).textContent();
+    assert.match(out3, /remote tools: search_notes, get_note, list_clients/);
+    assert.match(out3, /remote get_note: called get_note remotely/);
+    assert.match(out3, /remote delete_note: refused/);
+    assert.ok(!remoteSrv.seen.some((x) => x.rpc && x.rpc.params && x.rpc.params.name === 'delete_note'));
+    assert.ok(remoteSrv.seen.filter((x) => x.method === 'POST').every((x) => x.auth === 'Bearer r3mote'));
+    assert.ok(!JSON.stringify(calls()[3]).includes('r3mote'));
+
     // Turned off from the menu.
     await page.click('#mcp');
     await page.click('.mcp-item[data-id="hark"]');
-    await page.waitForFunction(() => document.querySelector('#mcp-count').textContent === 'notes');
+    await page.waitForFunction(() => document.querySelector('#mcp-count').textContent === '2 MCP');
     console.log('MCP e2e: OK');
   } catch (e) {
     console.error('Thread:', await page.textContent('#thread').catch(() => ''), await page.textContent('#notice').catch(() => ''));
     throw e;
   } finally {
     await app.close().catch(() => {});
+    await remoteSrv.close();
   }
 })().catch((e) => {
   console.error(e);
