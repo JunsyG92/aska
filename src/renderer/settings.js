@@ -289,6 +289,7 @@
         field(t('settings.notifySound'), toggle(draft.notifySound, (v) => { draft.notifySound = v; }))
       ),
       section(t('settings.sections.history'), field(t('settings.savePrompts'), toggle(draft.savePrompts, (v) => { draft.savePrompts = v; }))),
+      section(t('settings.sections.mcp'), field(t('settings.mcpOnDemand'), toggle(draft.mcpOnDemand, (v) => { draft.mcpOnDemand = v; }), { hint: t('settings.mcpOnDemandHint') })),
       el('p', 'set-note', t('settings.fileOnly')),
     ];
     const shortcuts = [

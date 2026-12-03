@@ -230,7 +230,8 @@ function othersCanWriteAcl(fd, ownerUid) {
   return w === null ? true : w;
 }
 
-function readOwnedJson(file) {
+/** Reads a file of ours: { text } | { missing } | { error } (owned by someone else, or writable by others). */
+function readOwnedText(file) {
   // The checks and the read go through the same descriptor: the file cannot be
   // swapped between the two (symbolic links are followed, as before).
   let fd;
@@ -246,14 +247,20 @@ function readOwnedJson(file) {
     if (POSIX && st.mode & 0o022 && othersCanWriteAcl(fd, st.uid)) {
       return { error: t('security.fileWritable', { file }) };
     }
-    try {
-      // UTF-8 BOM stripped: Windows PowerShell 5.1 and Notepad add one.
-      return { data: JSON.parse(fs.readFileSync(fd, 'utf8').replace(/^\uFEFF/, '')) };
-    } catch (e) {
-      return { error: t('security.invalidJson', { file, error: e.message }) };
-    }
+    // UTF-8 BOM stripped: Windows PowerShell 5.1 and Notepad add one.
+    return { text: fs.readFileSync(fd, 'utf8').replace(/^\uFEFF/, '') };
   } finally {
     fs.closeSync(fd);
+  }
+}
+
+function readOwnedJson(file) {
+  const r = readOwnedText(file);
+  if (r.text === undefined) return r;
+  try {
+    return { data: JSON.parse(r.text) };
+  } catch (e) {
+    return { error: t('security.invalidJson', { file, error: e.message }) };
   }
 }
 
@@ -307,6 +314,6 @@ function readRecentPrompts(file, limit = 50) {
 }
 
 module.exports = {
-  resolveBinary, buildEnv, checkWorkdir, readOwnedJson, writePrivate, ensurePrivateDir, aclWritableByOthers,
+  resolveBinary, buildEnv, checkWorkdir, readOwnedJson, readOwnedText, writePrivate, ensurePrivateDir, aclWritableByOthers,
   TrustStore, appendAudit, readRecentPrompts, BASE_ENV, setEnvVar, within, posixSystemDirs,
 };

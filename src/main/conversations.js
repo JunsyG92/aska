@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { writePrivate, ensurePrivateDir, readOwnedJson } = require('./security');
 const { sanitizeSources } = require('./sources');
+const { sanitizeActive } = require('./mcp');
 
 const ID_RE = /^[a-f0-9]{16}$/;
 const MAX_ANSWER = 200 * 1024;
@@ -62,7 +63,7 @@ class ConversationStore {
 
   create(cwd) {
     const now = new Date().toISOString();
-    return { id: crypto.randomBytes(8).toString('hex'), title: '', createdAt: now, updatedAt: now, cwd, turns: [], sessions: {}, sources: [] };
+    return { id: crypto.randomBytes(8).toString('hex'), title: '', createdAt: now, updatedAt: now, cwd, turns: [], sessions: {}, sources: [], mcp: [] };
   }
 
   file(id) {
@@ -97,10 +98,13 @@ class ConversationStore {
           .slice(0, 20)
           .map((a) => ({ kind: a.kind, label: a.label.slice(0, 4096), ...(a.error === true ? { error: true } : {}) }));
       } else delete t.attached;
+      if (Array.isArray(t.mcp)) t.mcp = sanitizeActive(t.mcp);
+      else delete t.mcp;
       if (t.status === 'running') t.status = 'error'; // app closed mid-run
     }
     if (!c.sessions || typeof c.sessions !== 'object') c.sessions = {};
     c.sources = sanitizeSources(c.sources); // documents and links attached to the conversation
+    c.mcp = sanitizeActive(c.mcp); // MCP servers turned on for the conversation
     return c;
   }
 

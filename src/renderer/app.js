@@ -18,6 +18,8 @@
   const keys = $('keys');
   const cmdMenu = $('cmd-menu');
   const srcMenu = $('src-menu');
+  const moreMenu = $('more-menu');
+  const mcpMenu = $('mcp-menu');
   const api = window.aska;
 
   let agents = [];
@@ -41,6 +43,9 @@
   let view = 'chat'; // 'chat' | 'history' | 'settings'
   let menuOpen = false;
   let srcOpen = false; // documents and links of the conversation
+  let moreOpen = false; // menu of the "…" button
+  let mcpOpen = false; // MCP servers of the conversation
+  let mcpState = { servers: [], active: [], onDemand: true }; // see publicMcp() in main.js
   let sources = []; // [{ key, kind, label }]
   let pinned = false;
   let unread = 0;
@@ -100,6 +105,10 @@
     document.querySelectorAll('.turn .meta').forEach((m) => { m.dataset.cancelled = t('cancelled'); });
     syncMiniLabels();
     syncWideLabels();
+    // Shortcut of each entry of the "…" menu, as configured.
+    for (const item of moreMenu.querySelectorAll('[data-key]')) {
+      item.querySelector('kbd').textContent = (keymap[item.dataset.key] || []).length ? keyLabels[item.dataset.key] : '';
+    }
     if (sources.length) renderAttach();
     setKeys();
   }
@@ -125,6 +134,10 @@
       ? [[t('keys.esc'), t('footer.back')]]
       : srcOpen
       ? [['⏎', t('footer.add')], [t('keys.del'), t('footer.remove')], [t('keys.esc'), t('footer.close')]]
+      : mcpOpen
+      ? [['⏎', t('footer.toggle')], ['→', t('footer.tools')], [t('keys.esc'), t('footer.close')]]
+      : moreOpen
+      ? [['⏎', t('footer.open')], [t('keys.esc'), t('footer.close')]]
       : cmdOpen()
       ? [['↑ ↓', t('footer.select')], ['Tab', t('footer.complete')], ['⏎', t('footer.run')], [t('keys.esc'), t('footer.close')]]
       : running
@@ -166,10 +179,13 @@
     pinned = v;
     const btn = $('pin-btn');
     btn.setAttribute('aria-pressed', String(pinned));
+    btn.setAttribute('aria-checked', String(pinned));
     btn.title = t(pinned ? 'pin.pinnedTitle' : 'pin.title');
+    // The pin is in the "…" menu: its button shows a dot while the chat is pinned.
+    $('more-btn').classList.toggle('pinned', pinned);
     if (save) {
       api.setPinned(pinned);
-      replay(btn, 'swap');
+      replay($('more-btn'), 'swap');
       setStatus(t(pinned ? 'pin.pinned' : 'pin.hidesOnBlur'));
     }
   }
@@ -204,6 +220,8 @@
   function setMini(v) {
     if (mini === v) return;
     mini = v;
+    if (mini && moreOpen) closeMore(true);
+    if (mini && mcpOpen) closeMcp(true);
     panel.classList.toggle('mini', mini);
     refreshPalette();
     syncMiniLabels();
@@ -252,6 +270,8 @@
     // An agent may not offer every mode: fall back to the most restrictive one.
     if (!a.modes.includes(mode)) setMode(a.modes[0], animate);
     syncModel();
+    syncMcpChip();
+    if (mcpOpen) renderMcp();
     if (menuOpen) closeModelMenu();
   }
 
@@ -351,6 +371,8 @@
     if (running || !a || !a.canPickModel) return;
     if (menuOpen) return closeModelMenu();
     if (srcOpen) closeSources();
+    if (moreOpen) closeMore(true);
+    if (mcpOpen) closeMcp(true);
     modelAll = a.models.map((id) => ({ id, label: null }));
     modelDefault = null;
     modelCurrent = a.model || null;
@@ -379,7 +401,8 @@
   function fillMeta(metaEl, turn) {
     const secs = turn.durationMs ? t('duration', { secs: (turn.durationMs / 1000).toLocaleString(locale, { maximumFractionDigits: 1 }) }) : null;
     const docs = turn.sources ? t('sources.used', { count: turn.sources }) : null;
-    const parts = [turn.model, modes[turn.mode] ? modes[turn.mode].label : null, docs, secs].filter(Boolean);
+    const tools = turn.mcp && turn.mcp.length ? t('mcp.used', { names: turn.mcp.map(mcpName).join(', ') }) : null;
+    const parts = [turn.model, modes[turn.mode] ? modes[turn.mode].label : null, docs, tools, secs].filter(Boolean);
     metaEl.dataset.cancelled = t('cancelled');
     metaEl.replaceChildren(el('i'), el('b', null, turn.label), parts.length ? ' · ' + parts.join(' · ') : '');
   }
@@ -519,8 +542,9 @@
   function syncWideLabels() {
     const btn = $('wide-btn');
     btn.title = t(wide ? 'wide.reduceTitle' : 'wide.enlargeTitle');
-    btn.setAttribute('aria-label', t(wide ? 'wide.reduce' : 'wide.enlarge'));
+    $('wide-label').textContent = t(wide ? 'wide.reduce' : 'wide.enlarge');
     btn.setAttribute('aria-pressed', String(wide));
+    btn.setAttribute('aria-checked', String(wide));
   }
 
   function applyState(s) {
@@ -531,6 +555,7 @@
     warnings = s.warnings || [];
     customCommands = s.commands || [];
     setSources(s.conversation.sources || []);
+    setMcp(s.mcp);
     $('cwd-name').textContent = s.cwd;
     $('cwd').title = t('cwdTitle', { path: s.cwdIsScratch ? t('cwdScratch') : s.cwd });
     $('hist-btn').hidden = !s.historyEnabled;
@@ -584,6 +609,7 @@
     pendingTrust = null;
     confirmBox.hidden = true;
     if (srcOpen) closeSources(true);
+    if (mcpOpen) closeMcp(true);
     if (view === 'history') showHistory(false);
     showNotice('');
     renderThread(s.conversation);
@@ -736,7 +762,8 @@
     const attached = sources.filter((x) => !x.sent).map((x) => ({ kind: x.kind, label: x.label, error: !!(srcInfo.get(x.key) || {}).error }));
     sources = sources.map((x) => (x.sent ? x : { ...x, sent: true }));
     renderAttach();
-    live = addTurn({ label: a.label, color: a.color, model: model !== undefined ? model : a.model, mode, prompt, answer: '', status: 'running', sources: sources.length, attached }, false);
+    if (res.mcp) setMcp(res.mcp); // "@name" in the message turned servers on
+    live = addTurn({ label: a.label, color: a.color, model: model !== undefined ? model : a.model, mode, prompt, answer: '', status: 'running', sources: sources.length, attached, mcp: res.mcpUsed || [] }, false);
     live.node.classList.add('live');
     turnCount += 1;
     panel.dataset.state = 'running';
@@ -821,6 +848,7 @@
       agents: agents.map((x) => ({ id: x.id, label: x.label })),
       modes: (a ? a.modes : []).map((id) => ({ id, label: modes[id] ? modes[id].label : id })),
       models: a && a.canPickModel ? a.models : [],
+      mcp: mcpState.servers.filter((x) => x.usable).map((x) => ({ id: x.id, label: x.name, on: mcpState.active.includes(x.id) })),
       custom: customCommands,
     };
   }
@@ -846,7 +874,7 @@
 
   // Palette above the footer while a command is typed (not while recalling with ↑).
   function refreshPalette() {
-    const quiet = view !== 'chat' || mini || pendingTrust || menuOpen || srcOpen || histIdx !== -1 || input.value === cmdDismissed;
+    const quiet = view !== 'chat' || mini || pendingTrust || menuOpen || srcOpen || mcpOpen || moreOpen || histIdx !== -1 || input.value === cmdDismissed;
     const items = quiet ? null : window.AskaCommands.suggest(input.value, cmdCtx());
     if (input.value !== cmdDismissed) cmdDismissed = null;
     const wasOpen = cmdOpen();
@@ -954,6 +982,14 @@
       case 'sources':
         done();
         return openSources();
+      case 'mcp': {
+        done();
+        if (!arg) return openMcp();
+        const needle = arg.toLowerCase().replace(/^@/, '');
+        const server = mcpState.servers.find((x) => x.id === needle || x.name.toLowerCase() === needle);
+        if (!server) return setStatus(t('commands.unknownMcp', { name: arg }), 'err');
+        return toggleMcp(server.id);
+      }
       case 'retry':
         if (running) return busy();
         if (!lastPrompt) return setStatus(t('commands.noRetry'), 'err');
@@ -1116,6 +1152,8 @@
     if (mini || pendingTrust) return;
     if (srcOpen) return closeSources();
     if (menuOpen) closeModelMenu();
+    if (moreOpen) closeMore(true);
+    if (mcpOpen) closeMcp(true);
     if (view !== 'chat') return;
     srcOpen = true;
     srcMenu.hidden = false;
@@ -1167,6 +1205,202 @@
       highlightSource(Math.min(keep, sources.length - 1), false);
       srcInput.focus();
     } else input.focus();
+  }
+
+  // ---------- "…" menu: the window actions that do not need a button of their own ----------
+
+  function openMore() {
+    if (mini || pendingTrust) return;
+    if (menuOpen) closeModelMenu();
+    if (srcOpen) closeSources(true);
+    if (mcpOpen) closeMcp(true);
+    moreOpen = true;
+    moreMenu.hidden = false;
+    $('more-btn').setAttribute('aria-expanded', 'true');
+    refreshPalette();
+    setKeys();
+    const first = [...moreMenu.querySelectorAll('.more-item')].find((b) => !b.hidden);
+    if (first) first.focus();
+  }
+
+  function closeMore(quiet) {
+    moreOpen = false;
+    moreMenu.hidden = true;
+    $('more-btn').setAttribute('aria-expanded', 'false');
+    setKeys();
+    if (!quiet) input.focus();
+  }
+
+  // ---------- MCP servers of the conversation (see mcp.js in the main process) ----------
+
+  const mcpList = $('mcp-list');
+  const mcpFilter = $('mcp-filter');
+  let mcpItems = []; // servers shown in the menu, after the filter
+  let mcpSel = 0;
+  const mcpTools = new Map(); // id -> { loading } | { tools } | { error }, while the window lives
+  let mcpErrors = [];
+
+  const mcpName = (id) => (mcpState.servers.find((x) => x.id === id) || { name: id }).name;
+
+  function setMcp(m) {
+    if (!m) return;
+    mcpState = { servers: m.servers || [], active: m.active || [], onDemand: m.onDemand !== false };
+    syncMcpChip();
+    if (mcpOpen) renderMcp();
+  }
+
+  // Footer chip: the active servers (their name, or how many), in the agent's color.
+  function syncMcpChip() {
+    const chip = $('mcp');
+    const active = mcpState.active;
+    const a = agent();
+    const unsupported = active.length > 0 && a && !a.mcp;
+    $('mcp-count').textContent = !active.length ? '' : active.length === 1 ? mcpName(active[0]) : t('mcp.count', { count: active.length });
+    chip.classList.toggle('on', active.length > 0 && !unsupported);
+    chip.classList.toggle('warn', !!unsupported);
+    chip.hidden = !mcpState.servers.length && !active.length;
+    chip.title = unsupported ? t('mcp.unsupported', { agent: a.label }) : t('mcp.chipTitle');
+  }
+
+  function highlightMcp(i, scroll) {
+    const rows = mcpList.children;
+    mcpSel = rows.length ? Math.min(Math.max(i, 0), rows.length - 1) : 0;
+    [...rows].forEach((r, j) => {
+      r.classList.toggle('active', j === mcpSel);
+      r.setAttribute('aria-selected', String(j === mcpSel));
+    });
+    if (scroll && rows[mcpSel]) rows[mcpSel].scrollIntoView({ block: 'nearest' });
+  }
+
+  // What the menu says under a server: its tools once read, otherwise its description.
+  function mcpSub(s) {
+    if (!s.usable) return { text: t('mcp.remote'), cls: 'err' };
+    const info = mcpTools.get(s.id);
+    if (info && info.loading) return { text: t('mcp.toolsLoading', { name: s.name }) };
+    if (info && info.error) return { text: info.error, cls: 'err' };
+    if (info && info.tools) {
+      const read = info.tools.filter((x) => x.read);
+      const hidden = info.tools.filter((x) => !x.read);
+      const title = [
+        ...read.map((x) => `✓ ${x.name}${x.guessed ? ` (${t('mcp.guessed')})` : ''}${x.description ? ' · ' + x.description : ''}`),
+        hidden.length ? t('mcp.hidden', { names: hidden.map((x) => x.name).join(', ') }) : '',
+      ].filter(Boolean).join('\n');
+      if (!read.length) return { text: t('mcp.toolsNone', { name: s.name }), cls: 'err', title };
+      return { text: t('mcp.toolsSummary', { read: read.length, total: info.tools.length, names: read.map((x) => x.name).join(', ') }), title };
+    }
+    return { text: s.description };
+  }
+
+  function renderMcp(filtered) {
+    const needle = mcpFilter.value.trim().toLowerCase();
+    const keep = mcpItems[mcpSel] ? mcpItems[mcpSel].id : null;
+    // Active servers first, then the others, each group in the discovery order.
+    const all = [...mcpState.servers].sort((x, y) => Number(mcpState.active.includes(y.id)) - Number(mcpState.active.includes(x.id)));
+    mcpItems = all.filter((s) => !needle || s.id.includes(needle) || s.name.toLowerCase().includes(needle) || s.description.toLowerCase().includes(needle));
+    mcpList.replaceChildren(
+      ...mcpItems.map((s, i) => {
+        const on = mcpState.active.includes(s.id);
+        const row = el('div', 'src-item mcp-item' + (on ? ' on' : '') + (s.usable ? '' : ' off'));
+        row.setAttribute('role', 'option');
+        row.dataset.id = s.id;
+        const sw = el('span', 'mcp-switch');
+        sw.setAttribute('aria-hidden', 'true');
+        const name = el('div', 'src-name');
+        name.append(el('b', null, s.name), el('span', 'mcp-from', s.from.map((f) => t('mcp.from.' + f)).join(' · ')));
+        const tools = el('button', 'src-del mcp-tools', t('mcp.tools'));
+        tools.type = 'button';
+        tools.tabIndex = -1;
+        tools.title = t('mcp.toolsTitle');
+        tools.hidden = !s.usable;
+        tools.addEventListener('click', (e) => {
+          e.stopPropagation();
+          loadMcpTools(s.id);
+        });
+        const subInfo = mcpSub(s);
+        const sub = el('div', 'src-sub' + (subInfo.cls ? ' ' + subInfo.cls : ''), subInfo.text);
+        row.title = subInfo.title || (s.usable ? t('mcp.toggleTitle') : t('mcp.remote'));
+        row.append(sw, name, tools, sub);
+        row.addEventListener('click', () => {
+          highlightMcp(i, false);
+          toggleMcp(s.id);
+          mcpFilter.focus();
+        });
+        row.addEventListener('mousemove', () => { if (pointerMoved && mcpSel !== i) highlightMcp(i, false); });
+        return row;
+      })
+    );
+    const a = agent();
+    const note = !mcpState.servers.length
+      ? t('mcp.empty')
+      : !mcpItems.length
+        ? t('mcp.noMatch')
+        : a && !a.mcp
+          ? t('mcp.unsupported', { agent: a.label })
+          : t('mcp.note') + (mcpState.onDemand ? '' : ' ' + t('mcp.noteAll'));
+    $('mcp-note').textContent = [note, ...mcpErrors].join('\n');
+    $('mcp-note').classList.toggle('warn', !!(a && !a.mcp && mcpState.servers.length));
+    const at = filtered ? 0 : Math.max(0, mcpItems.findIndex((s) => s.id === keep));
+    highlightMcp(at, false);
+  }
+
+  async function loadMcp(refresh) {
+    const btn = $('mcp-refresh');
+    btn.classList.add('busy');
+    const res = await api.listMcp(refresh);
+    btn.classList.remove('busy');
+    if (refresh) mcpTools.clear();
+    mcpErrors = res.errors || [];
+    setMcp(res);
+    if (mcpOpen) renderMcp();
+  }
+
+  function openMcp() {
+    if (mini || pendingTrust) return;
+    if (mcpOpen) return closeMcp();
+    if (menuOpen) closeModelMenu();
+    if (srcOpen) closeSources(true);
+    if (moreOpen) closeMore(true);
+    if (view === 'history') showHistory(false);
+    if (view !== 'chat') return;
+    mcpOpen = true;
+    mcpMenu.hidden = false;
+    mcpFilter.value = '';
+    mcpSel = 0;
+    refreshPalette();
+    renderMcp(true);
+    setKeys();
+    mcpFilter.focus();
+    loadMcp(false);
+  }
+
+  function closeMcp(quiet) {
+    mcpOpen = false;
+    mcpMenu.hidden = true;
+    if (quiet) return;
+    setKeys();
+    input.focus();
+  }
+
+  async function toggleMcp(id) {
+    const s = mcpState.servers.find((x) => x.id === id);
+    if (!s) return;
+    const on = !mcpState.active.includes(id);
+    const res = await api.setMcp(id, on);
+    applyState(res);
+    if (res.error) setStatus(res.error, 'err');
+    else setStatus(t(on ? 'mcp.turnedOn' : 'mcp.turnedOff', { name: s.name }), 'ok');
+  }
+
+  async function loadMcpTools(id) {
+    const s = mcpState.servers.find((x) => x.id === id);
+    if (!s || !s.usable) return;
+    const info = mcpTools.get(id);
+    if (info && (info.loading || info.tools)) return;
+    mcpTools.set(id, { loading: true });
+    if (mcpOpen) renderMcp();
+    const res = await api.mcpTools(id);
+    mcpTools.set(id, res.error ? { error: res.error } : { tools: res.tools || [] });
+    if (mcpOpen) renderMcp();
   }
 
   // ---------- drag and drop: files, or a link from the browser ----------
@@ -1324,6 +1558,7 @@
   async function showSettings(on) {
     if (on && view === 'settings') return;
     if (on && srcOpen) closeSources(true);
+    if (on && mcpOpen) closeMcp(true);
     if (on && view === 'history') await showHistory(false);
     view = on ? 'settings' : 'chat';
     refreshPalette();
@@ -1344,6 +1579,7 @@
 
   async function showHistory(on) {
     if (on && srcOpen) closeSources(true);
+    if (on && mcpOpen) closeMcp(true);
     view = on ? 'history' : 'chat';
     refreshPalette();
     $('hist-btn').setAttribute('aria-pressed', String(on));
@@ -1455,12 +1691,12 @@
       }
       return;
     }
-    if (is('settings') && !mini && !pendingTrust && !menuOpen && !srcOpen) {
+    if (is('settings') && !mini && !pendingTrust && !menuOpen && !srcOpen && !mcpOpen) {
       e.preventDefault();
       showSettings(true);
       return;
     }
-    if (!mini && !pendingTrust && !menuOpen && !srcOpen) {
+    if (!mini && !pendingTrust && !menuOpen && !srcOpen && !mcpOpen) {
       // Ctrl+1 to Ctrl+9 stay fixed: tab n°1 to 8, Ctrl+9 the last one.
       const tabNumber = e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && /^[1-9]$/.test(e.key) && tabList.length > 1;
       const tabKey =
@@ -1496,6 +1732,34 @@
       else if (e.key === 'Enter') {
         e.preventDefault();
         if (modelItems[modelSel]) chooseModel(modelItems[modelSel].id);
+      } else if (e.key === 'Tab') e.preventDefault();
+      return;
+    }
+    if (moreOpen) {
+      const items = [...moreMenu.querySelectorAll('.more-item')].filter((b) => !b.hidden);
+      const i = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); closeMore(); }
+      else if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+      else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+      else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
+      else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
+      else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (i >= 0) items[i].click();
+      }
+      return;
+    }
+    if (mcpOpen) {
+      const sel = mcpItems[mcpSel];
+      if (e.key === 'Escape' || is('mcpMenu')) { e.preventDefault(); closeMcp(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); highlightMcp(mcpSel + 1, true); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); highlightMcp(mcpSel - 1, true); }
+      else if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        if (sel) toggleMcp(sel.id);
+      } else if (e.key === 'ArrowRight' && sel && mcpFilter.selectionStart === mcpFilter.value.length) {
+        e.preventDefault();
+        loadMcpTools(sel.id);
       } else if (e.key === 'Tab') e.preventDefault();
       return;
     }
@@ -1585,6 +1849,9 @@
     } else if (is('sources')) {
       e.preventDefault();
       openSources();
+    } else if (is('mcpMenu')) {
+      e.preventDefault();
+      openMcp();
     } else if (e.key === 'ArrowUp' && e.target === input && !input.value.slice(0, input.selectionStart).includes('\n')) {
       if (historyMove(-1)) e.preventDefault();
     } else if (e.key === 'ArrowDown' && e.target === input && histIdx !== -1) {
@@ -1615,14 +1882,25 @@
   $('trust-always').addEventListener('click', () => submit('always'));
   $('trust-cancel').addEventListener('click', closeConfirm);
   $('mini-btn').addEventListener('click', () => setMini(!mini));
+  $('more-btn').addEventListener('click', () => (moreOpen ? closeMore() : openMore()));
+  // An entry of the "…" menu closes it, then does its action.
+  moreMenu.addEventListener('click', (e) => { if (e.target.closest('.more-item')) closeMore(true); }, true);
+  // A click elsewhere closes the menu.
+  document.addEventListener('mousedown', (e) => {
+    if (moreOpen && !moreMenu.contains(e.target) && !$('more-btn').contains(e.target)) closeMore(true);
+  });
   $('wide-btn').addEventListener('click', () => {
     toggleWide();
     input.focus();
   });
+  $('mcp-btn').addEventListener('click', openMcp);
+  $('mcp').addEventListener('click', openMcp);
+  $('mcp-filter').addEventListener('input', () => renderMcp(true));
+  $('mcp-refresh').addEventListener('click', () => { loadMcp(true); $('mcp-filter').focus(); });
   // Click outside: the panel fades for a moment before hiding (time to drop a file on it).
   api.onFading((on) => panel.classList.toggle('fading', on === true && !panel.classList.contains('dropping')));
   $('close-btn').addEventListener('click', () => api.hide());
-  $('new-btn').addEventListener('click', newConversation);
+  $('new-btn').addEventListener('click', () => { newConversation(); });
   $('hist-btn').addEventListener('click', () => showHistory(view !== 'history'));
   $('settings-btn').addEventListener('click', () => (view === 'settings' ? window.AskaSettings.requestClose() : showSettings(true)));
   window.AskaSettings.init(settingsBox, {
@@ -1653,6 +1931,8 @@
     if (view === 'settings') window.AskaSettings.requestClose();
     if (view === 'history') await showHistory(false);
     if (menuOpen) closeModelMenu();
+    if (mcpOpen) closeMcp(true);
+    if (moreOpen) closeMore(true);
     if (view !== 'chat' || pendingTrust) return; // unsaved settings or an approval waiting: left as is
     setMini(false);
     const rest = input.value.trim();
@@ -1679,7 +1959,7 @@
     panel.classList.remove('out', 'in');
     void panel.offsetWidth;
     panel.classList.add('in');
-    if (!pendingTrust && !menuOpen && !srcOpen && view === 'chat') input.focus();
+    if (!pendingTrust && !menuOpen && !srcOpen && !mcpOpen && view === 'chat') input.focus();
     setKeys();
     autosize();
   });
