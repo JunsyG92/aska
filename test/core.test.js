@@ -1918,3 +1918,82 @@ test('sources: a page cannot redirect to the machine or the local network', asyn
   // A local address typed by the user is their choice.
   assert.equal((await get('http://127.0.0.1:8080/notes')).text, 'local notes');
 });
+
+// ---------- folders allowed per CLI ----------
+
+test('allowed folders: none set, everywhere; set, only inside them, links followed', { skip: WIN && 'symlinks need rights on Windows' }, () => {
+  const { pathAllowed, parseAllowedPaths } = require('../src/main/agents');
+  const base = fs.realpathSync(tmp());
+  const app = path.join(base, 'app');
+  const app2 = path.join(base, 'app2');
+  for (const d of [app, path.join(app, 'src'), app2]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(app2, 'secret.txt'), 'x');
+  fs.symlinkSync(app2, path.join(app, 'out'));
+  fs.symlinkSync(path.join(app2, 'secret.txt'), path.join(app, 'notes.txt'));
+
+  const free = resolveAgents({}).agents.claude;
+  assert.equal(free.allowedPaths, null);
+  assert.ok(pathAllowed(free, app2).ok, 'no folders: everywhere');
+  assert.ok(pathAllowed(free, path.join(base, 'missing')).ok);
+
+  const { agents, warnings } = resolveAgents({ claude: { allowedPaths: [app, app + '/'] } });
+  const a = agents.claude;
+  assert.deepEqual(a.allowedPaths, [app], 'duplicates removed');
+  assert.deepEqual(warnings, []);
+  assert.ok(pathAllowed(a, app).ok);
+  assert.ok(pathAllowed(a, path.join(app, 'src')).ok, 'subfolder');
+  assert.ok(pathAllowed(a, path.join(app, 'src', '..')).ok);
+  assert.equal(pathAllowed(a, app2).ok, false, 'a sibling whose name starts the same');
+  assert.equal(pathAllowed(a, path.join(app, '..', 'app2')).ok, false, '..');
+  assert.equal(pathAllowed(a, path.join(app, 'out')).ok, false, 'a link leading outside');
+  assert.equal(pathAllowed(a, path.join(app, 'notes.txt')).ok, false, 'a file linked from outside');
+  assert.equal(pathAllowed(a, path.join(app, 'missing')).ok, false, 'a path that does not exist');
+  assert.equal(pathAllowed(a, '').ok, false);
+  assert.deepEqual(pathAllowed(a, app2).allowed, [app]);
+  // The allowed folder itself through a link: the link is followed too.
+  fs.symlinkSync(app, path.join(base, 'alias'));
+  assert.ok(pathAllowed(resolveAgents({ claude: { allowedPaths: [path.join(base, 'alias')] } }).agents.claude, path.join(app, 'src')).ok);
+
+  // "~" is the home folder; relative paths are refused.
+  assert.deepEqual(parseAllowedPaths(['~/perso', '~', ' '], '/home/me'), { paths: ['/home/me/perso', '/home/me'], bad: [] });
+  assert.deepEqual(parseAllowedPaths(['perso', '~x'], '/home/me').bad, ['perso', '~x']);
+  assert.deepEqual(parseAllowedPaths('~/perso', '/home/me'), { paths: [], bad: ['~/perso'] });
+  assert.equal(parseAllowedPaths(Array.from({ length: 22 }, (_, i) => `/p${i}`)).paths.length, 20);
+});
+
+test('allowed folders: an entry refused never widens the rule', () => {
+  const { pathAllowed } = require('../src/main/agents');
+  const home = tmp();
+  // Written, but nothing valid: allowed nowhere, with a warning.
+  for (const allowedPaths of [['relative'], 'perso', [42]]) {
+    const { agents, warnings } = resolveAgents({ claude: { allowedPaths } });
+    assert.deepEqual(agents.claude.allowedPaths, [], JSON.stringify(allowedPaths));
+    assert.equal(pathAllowed(agents.claude, home).ok, false);
+    assert.match(warnings.join('\n'), /allowed folders refused/);
+  }
+  // An empty list is the same as none.
+  assert.equal(resolveAgents({ claude: { allowedPaths: [] } }).agents.claude.allowedPaths, null);
+  // One valid and one refused: the valid one only.
+  const { agents } = resolveAgents({ claude: { allowedPaths: [home, 'relative'] } });
+  assert.deepEqual(agents.claude.allowedPaths, [path.resolve(home)]);
+});
+
+test('settings: the folders of each CLI, checked, written into its agent, nothing else touched', () => {
+  const v = settings.validateSettings({ agentPaths: { claude: [' ~/perso ', '~/perso', '/srv/tools'] } }, { agentIds: ['claude', 'copilot'] });
+  assert.deepEqual(v.errors, {});
+  assert.deepEqual(v.values.agentPaths, { claude: ['~/perso', '/srv/tools'], copilot: [] }, 'every known CLI, none for those left out');
+  const bad = settings.validateSettings({ agentPaths: { claude: ['perso'], nope: ['/x'] } }, { agentIds: ['claude'] });
+  assert.match(bad.errors['agentPaths.claude'], /Folders refused \(perso\)/);
+  assert.equal(bad.errors.agentPaths, 'Unknown agent');
+  assert.equal(settings.validateSettings({ agentPaths: ['x'] }, { agentIds: ['claude'] }).errors.agentPaths, 'Invalid value');
+
+  const raw = { language: 'fr', agents: { claude: { model: 'opus', allowedPaths: ['/old'] }, copilot: { allowedPaths: ['/work'] }, mine: { bin: 'x', allowedPaths: ['/keep'] } } };
+  const out = settings.mergeConfig(raw, { agentPaths: { claude: ['~/perso'], copilot: [] } });
+  assert.deepEqual(out, { language: 'fr', agents: { claude: { model: 'opus', allowedPaths: ['~/perso'] }, mine: { bin: 'x', allowedPaths: ['/keep'] } } });
+  assert.deepEqual(settings.mergeConfig({ agents: { copilot: { allowedPaths: ['/w'] } } }, { agentPaths: { copilot: [] } }), {}, 'nothing left: section removed');
+
+  // Shown as written; "Reset all" keeps them (no default lifts a restriction).
+  const view = settings.settingsView({ ...loadConfig(path.join(tmp(), 'absent.json')).config, agents: raw.agents });
+  assert.deepEqual(view.values.agentPaths, { claude: ['/old'], copilot: ['/work'], mine: ['/keep'] });
+  assert.deepEqual(view.defaults.agentPaths, view.values.agentPaths);
+});

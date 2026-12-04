@@ -23,8 +23,8 @@
   let capture = null; // { kind: 'global', key: 'shortcut' | 'selectionShortcut' } | { kind: 'key', action }
   let armedClose = false;
   let message = { text: '', kind: '' };
-  let page = 'general'; // 'general' | 'keys' | 'bots'
-  const PAGE_OF_ERROR = (k) => (k === 'shortcut' || k === 'selectionShortcut' || k.startsWith('keybindings') ? 'keys' : 'general');
+  let page = 'general'; // 'general' | 'keys' | 'cli' | 'bots'
+  const PAGE_OF_ERROR = (k) => (k === 'shortcut' || k === 'selectionShortcut' || k.startsWith('keybindings') ? 'keys' : k.startsWith('agentPaths') ? 'cli' : 'general');
   // Bots tab: its own list and drafts, saved by the same "Save" (see saveBot in the main process).
   let botData = null; // { bots: [...], folder }
   let botDrafts = {}; // id -> fields being edited
@@ -949,6 +949,32 @@
     return box;
   }
 
+  // CLI page: the folders each CLI may work in, one per line (none: everywhere).
+  function cliPage() {
+    const paths = draft.agentPaths || (draft.agentPaths = {});
+    return [
+      el('p', 'set-note', t('settings.cli.intro')),
+      ...data.agents.map((a) => {
+        const area = el('textarea', 'set-textarea short');
+        area.rows = 3;
+        area.value = (paths[a.id] || []).join('\n');
+        area.placeholder = t('settings.cli.everywhere');
+        area.spellcheck = false;
+        area.dataset.focusKey = `agentPaths.${a.id}`;
+        area.setAttribute('aria-label', `${t('settings.cli.paths')} (${a.label})`);
+        area.addEventListener('input', () => {
+          const list = area.value.split('\n').map((x) => x.trim()).filter(Boolean);
+          if (list.length) paths[a.id] = list;
+          else delete paths[a.id];
+          armedClose = false;
+        });
+        const title = a.available ? a.label : `${a.label} (${t('settings.cli.unavailable')})`;
+        return section(title, field(t('settings.cli.paths'), area, { hint: t('settings.cli.pathsHint'), error: errors[`agentPaths.${a.id}`] }));
+      }),
+      ...(errors.agentPaths ? [el('div', 'set-error', errors.agentPaths)] : []),
+    ];
+  }
+
   function startersInput(value, onChange, focusKey) {
     const a = el('textarea', 'set-textarea');
     a.rows = 3;
@@ -1183,10 +1209,10 @@
       ),
     ];
 
-    // Two pages, General and Shortcuts, chosen with the tabs at the top.
+    // The pages, chosen with the tabs at the top.
     const tabs = el('div', 'set-tabs');
     tabs.setAttribute('role', 'tablist');
-    for (const p of ['general', 'keys', 'bots']) {
+    for (const p of ['general', 'keys', 'cli', 'bots']) {
       const b = el('button', 'set-tab', t(`settings.tabs.${p}`));
       b.type = 'button';
       b.dataset.page = p;
@@ -1203,7 +1229,7 @@
     }
     const body = el('div', 'set-body');
     body.setAttribute('role', 'tabpanel');
-    body.append(...(page === 'bots' ? botsPage() : page === 'keys' ? shortcuts : general));
+    body.append(...(page === 'bots' ? botsPage() : page === 'keys' ? shortcuts : page === 'cli' ? cliPage() : general));
 
     const bar = el('div', 'set-actions');
     const resetAll = el('button', 'set-btn outline', t('settings.resetAll'));
@@ -1225,8 +1251,9 @@
     save.type = 'button';
     save.disabled = !!data.configError;
     save.addEventListener('click', saveNow);
-    // "Reset all" is about the configuration: not on the Bots page.
-    resetAll.hidden = page === 'bots';
+    // "Reset all" is about the configuration: not on the Bots page, nor on the
+    // CLI page (it never lifts the folders of a CLI).
+    resetAll.hidden = page === 'bots' || page === 'cli';
     bar.append(resetAll, msg, cancel, save);
 
     root.replaceChildren(tabs, body, bar);

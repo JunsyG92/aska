@@ -618,3 +618,17 @@ test('memory and tasks: a copy knows the original memory, kept with it; the orig
   assert.equal(fs.readFileSync(path.join(botsDir, kept.id, 'MEMORY.md'), 'utf8'), '- 2026-11-27 : Les tests : npm test\n', 'kept with the bot');
   assert.equal(fs.readFileSync(path.join(src, 'MEMORY.md'), 'utf8'), '- 2026-11-27 : Les tests : npm test\n', 'the original untouched');
 });
+
+test('task check: a CLI with allowed folders is refused, in the plan, outside them', { skip: !hasGit && 'git not installed' }, () => {
+  const root = tmp();
+  const work = makeRepo(path.join(root, 'work'));
+  const perso = makeRepo(path.join(root, 'perso'));
+  const { agents } = resolveAgents({ claude: { allowedPaths: [path.join(root, 'perso')] } });
+  for (const a of Object.values(agents)) a.binPath = '/bin/' + a.id;
+  const bots = { mine: { id: 'mine', label: 'Mine', agent: 'claude', maxMode: 'edit', allow: [] }, job: { id: 'job', label: 'Job', agent: 'copilot', maxMode: 'edit', allow: [] } };
+  const deps = { bots, agents, gitBin: GIT, home: os.homedir() };
+  assert.ok(checkTask({ goal: 'x', root, subtasks: [{ repo: perso, botId: 'mine', prompt: 'p' }, { repo: work, botId: 'job', prompt: 'p' }] }, deps).subtasks);
+  assert.match(checkTask({ goal: 'x', root, subtasks: [{ repo: work, botId: 'mine', prompt: 'p' }] }, deps).error, /Subtask 1: Claude, the CLI of Mine, may not work in/);
+  // A temporary bot made for the task: the same rule for its CLI.
+  assert.match(checkTask({ goal: 'x', root, subtasks: [{ repo: work, bot: { label: 'Tmp', soul: 's', maxMode: 'read', agent: 'claude' }, prompt: 'p' }] }, { ...deps, defaultAgent: 'claude' }).error, /may not work in/);
+});

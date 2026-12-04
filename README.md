@@ -318,10 +318,22 @@ Safeguards, in short:
 
 ## Settings
 
-`Ctrl+,`, the ⚙ button or "Settings…" in the tray icon menu open the settings in the window, in three tabs. **General**: language, default agent and mode, time limit, always on top, tray icon, notifications, saved conversations. **Shortcuts**: the global shortcuts (show / hide, ask about the selection), the shortcuts inside the window (press the keys to record one), and the fixed keys. **Bots**: create, edit, turn off and delete the [bots](#bots). **Save** writes them to `config.json` (only what differs from the defaults, `600` rights) and applies them at once; **Cancel** or `Esc` discards the changes; **Reset all to defaults** fills the form with the defaults, to save.
+`Ctrl+,`, the ⚙ button or "Settings…" in the tray icon menu open the settings in the window, in four tabs. **General**: language, default agent and mode, time limit, always on top, tray icon, notifications, saved conversations. **Shortcuts**: the global shortcuts (show / hide, ask about the selection), the shortcuts inside the window (press the keys to record one), and the fixed keys. **CLI**: the folders each CLI may work in (see [Folders](#folders-allowed-per-cli)). **Bots**: create, edit, turn off and delete the [bots](#bots). **Save** writes them to `config.json` (only what differs from the defaults, `600` rights) and applies them at once; **Cancel** or `Esc` discards the changes; **Reset all to defaults** fills the form with the defaults, to save.
 
 - On GNOME, the global shortcuts are the "Aska" (`aska --toggle`) and "Aska (selection)" (`aska --selection`) entries of the GNOME custom keyboard shortcuts: the settings change them there, since an application cannot grab a global shortcut under Wayland.
-- Agents, their programs and arguments, `envPassthrough` and the autonomous mode stay in `config.json`, edited by hand: they decide which programs run, so the window cannot change them.
+- Agents, their programs and arguments, `envPassthrough` and the autonomous mode stay in `config.json`, edited by hand: they decide which programs run, so the window cannot change them. Only the folders allowed to each CLI are set from the window, and **Reset all to defaults** never clears them.
+
+### Folders allowed per CLI
+
+Each CLI can be kept to some folders, for example a personal CLI to `~/perso` and the work CLIs to the work folders. Without folders, a CLI works everywhere (as before). Once a folder is set, the CLI:
+
+- only works in those folders and their subfolders: a tab, a bot, a schedule or a task subtask elsewhere is refused (a subtask by the repository its worktree comes from, in the plan, before anything runs);
+- only receives the attached files that come from them;
+- is never replaced by another CLI when it is refused.
+
+Links are followed on both sides, so a link cannot lead outside. Aska's own empty folder stays open to every CLI: it holds nothing. In `config.json`: `"agents": { "claude": { "allowedPaths": ["~/perso"] } }`; once folders are written, an entry that is not valid never widens the rule (none valid: the CLI is allowed nowhere).
+
+What this does not cover: what you type or paste, the text of a selection, and the history of a conversation sent to another CLI with `/agent`.
 - A value the main process refuses (shortcut already used, reserved combo…) is shown next to its field, and nothing is saved.
 
 ## Notifications

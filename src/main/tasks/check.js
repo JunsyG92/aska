@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { checkWorkdir, within } = require('../security');
-const { MODE_ORDER, grantable } = require('../agents');
+const { MODE_ORDER, grantable, pathAllowed } = require('../agents');
 const { repoRoot, realPath } = require('./worktree');
 const { checkTempBot } = require('./bots');
 const { isRemote } = require('../bots');
@@ -55,6 +55,11 @@ function checkTask(input, { bots, agents, allowAutoMode = false, gitBin, home, d
     if (!bot) return { error: t('tasks.badBot', { n }) };
     const agent = agents[bot.agent];
     if (!agent || !agent.binPath) return { error: t('tasks.badAgent', { n, bot: bot.label }) };
+    // The folders the user allowed this CLI: refused in the plan, before anything runs.
+    if (!pathAllowed(agent, top).ok) {
+      const allowed = agent.allowedPaths.length ? agent.allowedPaths.join(', ') : t('errors.noFolder');
+      return { error: t('tasks.pathNotAllowed', { n, agent: agent.label, bot: bot.label, repo: top, allowed }) };
+    }
     const prompt = typeof s.prompt === 'string' ? s.prompt.trim() : '';
     if (!prompt || prompt.length > PROMPT_MAX || prompt.includes('\0')) return { error: t('tasks.badPrompt', { n, max: PROMPT_MAX }) };
     // Up to the bot's ceiling, a mode its agent offers; autonomous only if the config allows it.
