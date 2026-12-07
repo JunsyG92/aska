@@ -20,6 +20,7 @@ const DEFAULT_KEYBINDINGS = {
   pickDir: ['Ctrl+O'],
   sources: ['Ctrl+D'], // documents and links of the conversation
   mcpMenu: ['Ctrl+I'], // MCP servers of the conversation
+  mcpPage: ['Ctrl+Shift+I'], // the MCP page: add, edit, hide servers
   modelMenu: ['Ctrl+Shift+M'],
   copyAnswer: ['Ctrl+Shift+C'],
   rerun: ['Ctrl+R'], // run again in a wider mode, after denied actions
