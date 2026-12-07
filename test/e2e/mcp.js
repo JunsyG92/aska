@@ -118,6 +118,9 @@ process.stdin.on('end', async () => {
     await page.keyboard.press('Enter');
   };
   const done = () => page.waitForSelector('.panel[data-state="done"]', { timeout: 30000 });
+  const shotDir = path.join(__dirname, 'out');
+  fs.mkdirSync(shotDir, { recursive: true });
+  const shot = (name) => page.screenshot({ path: path.join(shotDir, `${name}.png`) });
 
   try {
     await page.waitForSelector('.panel.in');
@@ -129,7 +132,7 @@ process.stdin.on('end', async () => {
       await page.locator('#more-menu .more-item span').allTextContents(),
       ['New tab', 'Conversations', 'MCP servers', 'Large view', 'Pin', 'Settings']
     );
-    assert.equal(await page.textContent('#mcp-btn kbd'), 'Ctrl+I');
+    assert.equal(await page.textContent('#mcp-btn kbd'), 'Ctrl+Shift+I');
     await page.keyboard.press('Escape');
     assert.equal(await page.isVisible('#more-menu'), false);
 
@@ -199,6 +202,99 @@ process.stdin.on('end', async () => {
     await page.click('#mcp');
     await page.click('.mcp-item[data-id="hark"]');
     await page.waitForFunction(() => document.querySelector('#mcp-count').textContent === '2 MCP');
+    await page.keyboard.press('Escape');
+
+    // ----- The MCP page: every server, its details, and the forms -----
+    const wasWide = (await page.$('.panel.wide')) !== null;
+    await page.keyboard.press('Control+Shift+I');
+    await page.waitForSelector('#mcp-page:not([hidden]) .mcpp-card');
+    await page.waitForSelector('.panel.wide');
+    assert.deepEqual((await page.locator('.mcpp-card .mcpp-title b').allTextContents()).sort(), ['Hark', 'notes', 'remote']);
+    assert.match(await page.textContent('.mcpp-filters'), /All 3.*This conversation 2/);
+    // Details: the command, the names of the variables, never their values.
+    await page.click('.mcpp-card[data-id="notes"] .mcpp-title');
+    await page.waitForSelector('.mcpp-card[data-id="notes"] .mcpp-tools li');
+    const notesText = await page.textContent('.mcpp-card[data-id="notes"]');
+    assert.match(notesText, /FAKE_SECRET \(values not shown\)/);
+    assert.match(notesText, /fake-mcp\.js/);
+    assert.match(notesText, /3 of 5 tools given to the agent/);
+    assert.ok(!notesText.includes('s3cret'));
+    await shot('mcp-page');
+
+    // Add a server: filled from a pasted JSON block, tested, saved.
+    await page.click('[data-act="add"]');
+    await page.click('[data-act="paste"]');
+    await page.fill('.mcpp-paste textarea', JSON.stringify({ mcpServers: { local2: { command: process.execPath, args: [FAKE_MCP], env: { FAKE_SECRET: 'xyz' } } } }));
+    await page.click('[data-act="paste-apply"]');
+    assert.equal(await page.inputValue('[data-focus-key="name"]'), 'local2');
+    assert.equal(await page.inputValue('[data-focus-key="env.0.key"]'), 'FAKE_SECRET');
+    await page.fill('[data-focus-key="description"]', 'My local notes');
+    await page.click('[data-act="test"]');
+    await page.waitForFunction(() => /It works: 3 of 5/.test(document.querySelector('.mcpp-form-msg').textContent), null, { timeout: 20000 });
+    await shot('mcp-form');
+    await page.click('[data-act="save"]');
+    await page.waitForSelector('.mcpp-card[data-id="local2"]');
+    const ownFile = path.join(P.configDir, 'mcp.json');
+    const own = JSON.parse(fs.readFileSync(ownFile, 'utf8'));
+    assert.equal(own.servers.local2.env.FAKE_SECRET, 'xyz');
+    if (!WIN) assert.equal(fs.statSync(ownFile).mode & 0o777, 0o600);
+    assert.match(await page.textContent('.mcpp-card[data-id="local2"]'), /Aska/);
+
+    // Edit it: renamed, its key left as saved (the form never shows it).
+    await page.click('.mcpp-card[data-id="local2"] [data-act="edit"]');
+    assert.equal(await page.inputValue('[data-focus-key="env.0.value"]'), '');
+    assert.ok(!(await page.textContent('#mcp-page')).includes('xyz'));
+    await page.fill('[data-focus-key="name"]', 'local3');
+    await page.click('[data-act="save"]');
+    await page.waitForSelector('.mcpp-card[data-id="local3"]');
+    assert.equal(JSON.parse(fs.readFileSync(ownFile, 'utf8')).servers.local3.env.FAKE_SECRET, 'xyz');
+
+    // A wrong form: errors on the fields, nothing saved.
+    await page.click('[data-act="add"]');
+    await page.click('.mcpp-seg-btn[data-type="remote"]');
+    await page.fill('[data-focus-key="url"]', 'ftp://nope');
+    await page.click('[data-act="save"]');
+    await page.waitForSelector('#mcp-page .set-error');
+    assert.match(await page.textContent('#mcp-page'), /Give the server a name/);
+    assert.match(await page.textContent('#mcp-page'), /Give an http\(s\) address/);
+    // Esc with changes: warns first, then goes back to the list.
+    await page.keyboard.press('Escape');
+    assert.match(await page.textContent('.mcpp-form-msg'), /unsaved|not saved/i);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.mcpp-card');
+
+    // Hide a server of a CLI: out of the lists and of the conversation, config untouched.
+    await page.click('.mcpp-card[data-id="notes"] [data-act="hide"]');
+    await page.waitForFunction(() => !document.querySelector('.mcpp-card[data-id="notes"]'));
+    assert.equal(await page.textContent('#mcp-count'), 'remote');
+    assert.ok(JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8')).mcpServers.notes);
+    await page.click('.mcpp-filters [data-filter="hidden"]');
+    await page.waitForSelector('.mcpp-card[data-id="notes"].is-hidden');
+    await page.click('.mcpp-card[data-id="notes"] [data-act="show"]');
+    await page.waitForFunction(() => !document.querySelector('.mcpp-card[data-id="notes"]'));
+    await page.click('.mcpp-filters [data-filter="all"]');
+    await page.waitForSelector('.mcpp-card[data-id="notes"]');
+
+    // Copy an app's server into Aska to change it: one editable server, same id.
+    await page.click('.mcpp-card[data-id="hark"] [data-act="copy"]');
+    await page.waitForSelector('[data-focus-key="name"]');
+    assert.equal(await page.inputValue('[data-focus-key="name"]'), 'Hark');
+    await page.click('[data-act="save"]');
+    await page.waitForSelector('.mcpp-card[data-id="hark"] [data-act="edit"]');
+
+    // Remove: two clicks.
+    await page.click('.mcpp-card[data-id="local3"] [data-act="trash"]');
+    await page.click('.mcpp-card[data-id="local3"] [data-act="trash"]');
+    await page.waitForFunction(() => !document.querySelector('.mcpp-card[data-id="local3"]'));
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(ownFile, 'utf8')).servers), ['Hark']);
+
+    // Turned on from the page; Esc closes it and gives the normal size back.
+    await page.click('.mcpp-card[data-id="hark"] .set-switch');
+    await page.waitForFunction(() => document.querySelector('#mcp-count').textContent === '2 MCP');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#mcp-page', { state: 'hidden' });
+    await page.waitForTimeout(600);
+    assert.equal((await page.$('.panel.wide')) !== null, wasWide);
     console.log('MCP e2e: OK');
   } catch (e) {
     console.error('Thread:', await page.textContent('#thread').catch(() => ''), await page.textContent('#notice').catch(() => ''));
