@@ -21,6 +21,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { readOwnedJson, readOwnedText } = require('./security');
+const { isConfirmable } = require('./mcp-approve');
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const MAX_SERVERS = 100;
@@ -453,7 +454,10 @@ function cliArgs(agentId, entries, { cliNames = {}, onDemand = true, files = {} 
         '-c', `${k}.command=${tomlString(e.command)}`,
         '-c', `${k}.args=[${e.args.map(tomlString).join(', ')}]`,
         '-c', `${k}.env={ ${env} }`,
-        '-c', `${k}.enabled=true`
+        '-c', `${k}.enabled=true`,
+        // A tool that writes waits for the user's approval in Aska (up to 5 min): Codex's
+        // default (60 s) would give up first.
+        '-c', `${k}.tool_timeout_sec=330`
       );
     }
     if (onDemand) {
@@ -593,12 +597,21 @@ function listTools(launch, { timeoutMs = 30000, spawnFn = spawn, fetchFn } = {})
   });
 }
 
-/** Tool list for the UI: name, short description, and whether the agent gets it. */
-function publicTools(tools) {
+/**
+ * Tool list for the UI: name, short description, whether the agent gets it (read),
+ * and whether it gets it call by call with the user's approval (confirm).
+ */
+function publicTools(tools, { confirm = true } = {}) {
   return tools.slice(0, 500).map((tl) => {
     const c = classifyTool(tl);
     const desc = typeof tl.description === 'string' ? tl.description.replace(/\s+/g, ' ').trim() : '';
-    return { name: String(tl.name).slice(0, 120), description: desc.length > 160 ? desc.slice(0, 159) + '…' : desc, read: c.read, guessed: c.guessed };
+    return {
+      name: String(tl.name).slice(0, 120),
+      description: desc.length > 160 ? desc.slice(0, 159) + '…' : desc,
+      read: c.read,
+      guessed: c.guessed,
+      confirm: !c.read && confirm && isConfirmable(tl),
+    };
   });
 }
 

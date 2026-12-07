@@ -52,6 +52,7 @@ const DEFAULTS = {
   notifySound: true,
   envPassthrough: [],
   mcpOnDemand: true, // MCP servers: only the ones asked for in a conversation (none by default)
+  mcpWrites: 'confirm', // MCP tools that write (not destructive): confirm (each call approved in the window) | off
   language: 'auto', // auto (system language) | en | fr
   keybindings: {}, // shortcuts inside the window, by action (see keys.js)
   commands: {}, // "/" commands of the user: name -> { prompt, description, agent, mode, model }
@@ -171,6 +172,7 @@ function loadConfig(file, { systemLangs = null } = {}) {
   if (typeof u.notifyPreview === 'boolean') cfg.notifyPreview = u.notifyPreview;
   if (typeof u.notifySound === 'boolean') cfg.notifySound = u.notifySound;
   if (typeof u.mcpOnDemand === 'boolean') cfg.mcpOnDemand = u.mcpOnDemand;
+  if (['confirm', 'off'].includes(u.mcpWrites)) cfg.mcpWrites = u.mcpWrites;
   if (Array.isArray(u.envPassthrough)) {
     cfg.envPassthrough = u.envPassthrough.filter((s) => typeof s === 'string' && /^[A-Za-z_][A-Za-z0-9_]*\*?$/.test(s));
   }

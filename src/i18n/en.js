@@ -69,6 +69,11 @@ module.exports = {
     toolsFailed: 'Could not read the tools of {name}: {error}',
   },
 
+  approve: {
+    notifyTitle: '{server} is waiting for your approval',
+    notifyBody: 'The agent wants to use "{tool}". Open Aska to allow or decline.',
+  },
+
   notices: {
     denied: {
       one: '{count} action denied by the "{mode}" mode ({tools}). Shift+Tab to change mode, then run again.',
@@ -415,6 +420,17 @@ module.exports = {
       always: 'Always for this folder',
       cancel: 'Cancel',
     },
+    approve: {
+      ask: '{server} · the agent wants to use "{tool}"',
+      note: 'Nothing is sent to {server} without your approval.',
+      allow: 'Allow',
+      deny: 'Decline',
+      allowed: '{server} · "{tool}" allowed',
+      denied: '{server} · "{tool}" declined',
+      timeout: '{server} · "{tool}" declined (no answer within 5 minutes)',
+      ended: '{server} · "{tool}" not done (the request ended)',
+      status: 'Waiting for your approval',
+    },
     status: { done: 'Done', cancelled: 'Cancelled', failed: 'Failed', copied: 'Answer copied' },
     selection: {
       empty: 'No selected text: select some (or copy it), then press the shortcut again',
@@ -505,7 +521,7 @@ module.exports = {
       refresh: 'Look for MCP servers again',
       empty: 'No MCP server found. Aska reads the ones configured in Claude Code, Codex, Copilot and Cursor, and the Aska Link apps.',
       noMatch: 'No server matches.',
-      note: 'Only the servers turned on here are given to the agent, and only their reading tools. Type @name in a message to turn one on.',
+      note: 'Only the servers turned on here are given to the agent: their reading tools, and the ones that write only with your approval, call by call. Type @name in a message to turn one on.',
       noteAll: 'The servers configured in the CLIs are loaded too ("Load only the MCP servers asked for" is off).',
       unsupported: '{agent} cannot receive MCP servers from Aska: switch to Claude, Codex or Copilot.',
       on: 'On',
@@ -519,6 +535,7 @@ module.exports = {
       toolsNone: 'No reading tool: the agent would get nothing from {name}',
       guessed: 'guessed from the name',
       hidden: 'Hidden (write): {names}',
+      confirm: 'With your approval, call by call: {names}',
       from: { app: 'Aska Link app', claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', cursor: 'Cursor' },
       remote: 'Remote server ({host})',
       turnedOn: '{name} on for this conversation',

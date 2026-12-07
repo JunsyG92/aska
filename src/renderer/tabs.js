@@ -45,7 +45,7 @@
     nav.replaceChildren(
       ...list.map((tab, i) => {
         const title = tab.title || t('newConversation');
-        const b = el('div', 'tab' + (tab.active ? ' active' : '') + (tab.running ? ' running' : '') + (tab.unread ? ' unread' : ''));
+        const b = el('div', 'tab' + (tab.active ? ' active' : '') + (tab.running ? ' running' : '') + (tab.unread ? ' unread' : '') + (tab.waiting ? ' waiting' : ''));
         b.dataset.id = tab.id;
         b.setAttribute('role', 'tab');
         b.setAttribute('aria-selected', String(tab.active));

@@ -21,6 +21,7 @@ const { keyLabels, ACTIONS } = require('./keys');
 const { settingsView, validateSettings, mergeConfig } = require('./settings');
 const gnome = require('./gnome');
 const mcp = require('./mcp');
+const approve = require('./mcp-approve');
 const { LANGUAGES } = require('../i18n');
 const { wantsCliOutput, printCli } = require('../cli');
 const { t, getLanguage, uiStrings } = require('../i18n');
@@ -144,7 +145,65 @@ const activeMcp = (conv) => mcp.sanitizeActive(conv.mcp).filter((id) => mcpServe
  * (private, removed after the request).
  * Returns { args, used, unsupported, cleanup } or { error }.
  */
-function prepareMcp(agent, conv, prompt) {
+// ---------- approval of MCP tools that write ----------
+
+const pendingApprovals = new Map(); // rid -> { tab, approval, decide }
+
+function publicApprovals(tab) {
+  return tab && tab.run && Array.isArray(tab.run.approvals) ? tab.run.approvals : [];
+}
+
+/**
+ * A proxy asks whether a tool that writes may be called: the window shows the
+ * request in the running turn; nothing goes through without a click on "Allow".
+ * Declined after APPROVAL_TIMEOUT_MS, or when the request ends.
+ */
+function requestApproval(tab, req) {
+  return new Promise((resolve) => {
+    const run = tab.run;
+    if (!run || !tabs.get(tab.id)) return resolve(false);
+    const rid = require('crypto').randomBytes(8).toString('hex');
+    const approval = {
+      rid,
+      server: String(req.server).slice(0, 64),
+      tool: String(req.tool).slice(0, 120),
+      description: req.description || '',
+      args: approve.argSummary(req.arguments),
+    };
+    run.approvals = [...publicApprovals(tab), approval];
+    const timer = setTimeout(() => decide(false, 'timeout'), approve.APPROVAL_TIMEOUT_MS);
+    function decide(approved, how) {
+      if (!pendingApprovals.has(rid)) return;
+      clearTimeout(timer);
+      pendingApprovals.delete(rid);
+      run.approvals = publicApprovals(tab).filter((a) => a.rid !== rid);
+      sec.appendAudit(P.audit, {
+        ts: new Date().toISOString(),
+        mcpApproval: { server: approval.server, tool: approval.tool, approved, how },
+        conversation: tab.conv.id,
+      });
+      send({ id: run.id, tabId: tab.id, type: 'mcp-approved', rid, approved, how });
+      pushTabs();
+      resolve(approved);
+    }
+    pendingApprovals.set(rid, { tab, approval, decide });
+    send({ id: run.id, tabId: tab.id, type: 'mcp-approve', approval });
+    pushTabs();
+    // Out of sight: the agent is waiting for the user.
+    const inSight = !!win && win.isVisible() && !hideTimer && !blurTimer && !mini && tabs.activeId === tab.id;
+    if (!inSight && notifier && cfg.notify !== 'never') {
+      notifier({ conversationId: tab.conv.id, title: t('approve.notifyTitle', { server: approval.server }), body: t('approve.notifyBody', { tool: approval.tool }) });
+    }
+  });
+}
+
+function settleApprovals(tab) {
+  for (const p of [...pendingApprovals.values()]) if (p.tab === tab) p.decide(false, 'ended');
+}
+
+// ask({ server, tool, description, arguments }) -> Promise<boolean>: the user's
+// approval for a tool that writes (see mcp-approve.js).
+function prepareMcp(agent, conv, prompt, ask) {
   const mentioned = mcp.findMentions(prompt, mcpFound.servers);
   conv.mcp = mcp.sanitizeActive([...activeMcp(conv), ...mentioned]);
   const active = conv.mcp.map(mcpServer).filter(Boolean);
@@ -152,7 +211,11 @@ function prepareMcp(agent, conv, prompt) {
   if (!mcp.supports(agent.id)) return { ...none, unsupported: active.map((s) => s.name) };
   if (!active.length && !cfg.mcpOnDemand) return none;
   const dir = path.join(mcpRunsDir(), `${process.pid}-${runSeq + 1}-${require('crypto').randomBytes(4).toString('hex')}`);
+  let approvals = null; // private socket the proxies ask through, before a tool that writes
+  let sock = null;
   const cleanup = () => {
+    if (approvals) approvals.close();
+    if (sock) sock.cleanup();
     try {
       require('fs').rmSync(dir, { recursive: true, force: true });
     } catch { /* already gone */ }
@@ -161,6 +224,8 @@ function prepareMcp(agent, conv, prompt) {
     sec.ensurePrivateDir(mcpRunsDir());
     sec.ensurePrivateDir(dir);
     const entries = [];
+    const tokens = {}; // token -> server name: the server asking is known from its token
+    if (active.length && ask && cfg.mcpWrites !== 'off') sock = approve.socketPath(dir);
     for (const s of active) {
       const l = serverLaunch(s);
       if (l.error) {
@@ -168,8 +233,14 @@ function prepareMcp(agent, conv, prompt) {
         return { error: l.error };
       }
       const spec = path.join(dir, `${s.id}.json`);
+      let approveSpec;
+      if (sock) {
+        const token = approve.newToken();
+        tokens[token] = s.name;
+        approveSpec = { socket: sock.path, token };
+      }
       // The server's environment or headers (keys, often) stay in this private file, out of any command line.
-      sec.writePrivate(spec, JSON.stringify({ name: s.name, ...l }));
+      sec.writePrivate(spec, JSON.stringify({ name: s.name, ...l, approve: approveSpec }));
       entries.push({ id: s.id, command: process.execPath, args: [MCP_PROXY, spec], env: { ELECTRON_RUN_AS_NODE: '1' } });
     }
     const r = mcp.cliArgs(agent.id, entries, {
@@ -178,6 +249,7 @@ function prepareMcp(agent, conv, prompt) {
       files: { claude: path.join(dir, 'claude-mcp.json'), copilot: path.join(dir, 'copilot-mcp.json') },
     });
     for (const [file, text] of Object.entries(r.files)) sec.writePrivate(file, text);
+    if (sock) approvals = approve.createApprovalServer({ socket: sock.path, servers: tokens, ask, onError: (e) => console.error('MCP approvals:', e.message) });
     return { args: r.args, used: active.map((s) => s.id), unsupported: [], cleanup };
   } catch (e) {
     cleanup();
@@ -288,6 +360,7 @@ function publicTabs() {
       title: t.conv.title || (last ? last.prompt.slice(0, 60) : ''),
       color: last && agents[last.agent] ? agents[last.agent].color : null,
       running: !!t.run,
+      waiting: publicApprovals(t).length > 0, // a tool waits for the user's approval
       unread: t.unread,
       active: t.id === tabs.activeId,
     };
@@ -431,7 +504,7 @@ function publicState() {
     history: cfg.savePrompts ? sec.readRecentPrompts(P.audit) : [],
     running: !!tabs.active().run,
     // Running request of the active tab: the interface reattaches to it to follow the answer.
-    run: tabs.active().run ? { id: tabs.active().run.id } : null,
+    run: tabs.active().run ? { id: tabs.active().run.id, approvals: publicApprovals(tabs.active()) } : null,
     conversation: { id: tabs.active().conv.id, title: tabs.active().conv.title, turns: tabs.active().conv.turns.map(publicTurn), sources: publicSources(tabs.active().conv) },
     tabs: publicTabs(),
     historyEnabled: cfg.savePrompts,
@@ -945,7 +1018,7 @@ function startRun(req, loaded = []) {
     return commandLineExcess(cmd.command, cmd.args, { verbatim: cmd.verbatim, env });
   };
   // MCP servers of the conversation (and the ones named with "@" in this message).
-  const mcpRun = prepareMcp(agent, conv, prompt);
+  const mcpRun = prepareMcp(agent, conv, prompt, (req) => requestApproval(tab, req));
   if (mcpRun.error) return { error: mcpRun.error };
   let inv;
   try {
@@ -998,6 +1071,7 @@ function startRun(req, loaded = []) {
   pushTabs();
 
   handleRun.done.then((res) => {
+    settleApprovals(tab); // anything still waiting is declined
     mcpRun.cleanup();
     tab.run = null;
     const ok = res.ok && !streamError;
@@ -1139,6 +1213,13 @@ function registerIpc() {
     if (tab && tab.run) tab.run.handle.cancel();
     return true;
   });
+  handle('aska:mcp-approve', (req) => {
+    if (!req || typeof req.rid !== 'string') return false;
+    const p = pendingApprovals.get(req.rid);
+    if (!p) return false;
+    p.decide(req.approved === true, 'user');
+    return true;
+  });
   handle('aska:hide', () => hideWindow());
   handle('aska:set-pinned', (v) => {
     pinned = v === true;
@@ -1220,7 +1301,7 @@ function registerIpc() {
         cwd: l.cwd || fsRealWorkspace(),
         verbatim: l.verbatim,
       });
-    const out = r.error ? { error: t('mcp.toolsFailed', { name: s.name, error: r.error }) } : { tools: mcp.publicTools(r.tools) };
+    const out = r.error ? { error: t('mcp.toolsFailed', { name: s.name, error: r.error }) } : { tools: mcp.publicTools(r.tools, { confirm: cfg.mcpWrites !== 'off' }) };
     if (!r.error) mcpTools.set(s.id, out);
     return out;
   });

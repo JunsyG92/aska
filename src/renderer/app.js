@@ -629,6 +629,7 @@
       runId = s.run.id;
       panel.dataset.state = 'running';
       setActivity(t('running'));
+      for (const a of s.run.approvals || []) addApproval(a);
     } else setActivity('');
     autosize();
     setKeys();
@@ -794,11 +795,67 @@
         if (last) setActivity(last.slice(0, 160));
         break;
       }
+      case 'mcp-approve':
+        addApproval(ev.approval);
+        break;
+      case 'mcp-approved':
+        approvalDone(ev);
+        break;
       case 'end':
         finish(ev);
         break;
       default:
     }
+  }
+
+  // ---------- approval of an MCP tool that writes ----------
+  // The request waits in the running turn; nothing is sent to the server
+  // without a click on "Allow" (no keyboard shortcut: a stray Enter must not approve).
+
+  function addApproval(a) {
+    if (!live || !a || live.node.querySelector(`.approval[data-rid="${CSS.escape(a.rid)}"]`)) return;
+    const box = el('div', 'approval');
+    box.dataset.rid = a.rid;
+    box.dataset.server = a.server;
+    box.dataset.tool = a.tool;
+    box.setAttribute('role', 'alertdialog');
+    const head = el('p', 'approval-head', t('approve.ask', { server: a.server, tool: a.tool }));
+    box.append(head);
+    if (a.description) box.append(el('p', 'approval-desc', a.description));
+    if (a.args && a.args.length) {
+      const dl = el('dl', 'approval-args');
+      for (const { key, value } of a.args) dl.append(el('dt', null, key), el('dd', null, value));
+      box.append(dl);
+    }
+    box.append(el('p', 'approval-note', t('approve.note', { server: a.server })));
+    const actions = el('div', 'confirm-actions');
+    const allow = el('button', 'primary', t('approve.allow'));
+    const deny = el('button', 'ghost', t('approve.deny'));
+    for (const [b, ok] of [[allow, true], [deny, false]]) {
+      b.type = 'button';
+      b.addEventListener('click', () => {
+        allow.disabled = true;
+        deny.disabled = true;
+        api.approveMcp(a.rid, ok);
+      });
+    }
+    actions.append(allow, deny);
+    box.append(actions);
+    live.node.append(box);
+    setActivity(t('approve.status'));
+    scrollEnd(true);
+  }
+
+  function approvalDone(ev) {
+    const box = live && live.node.querySelector(`.approval[data-rid="${CSS.escape(ev.rid)}"]`);
+    if (!box) return;
+    const head = box.querySelector('.approval-head');
+    const [server, tool] = [box.dataset.server, box.dataset.tool];
+    const key = ev.approved ? 'approve.allowed' : { timeout: 'approve.timeout', ended: 'approve.ended' }[ev.how] || 'approve.denied';
+    const done = el('div', 'approval-done ' + (ev.approved ? 'ok' : 'no'), t(key, { server, tool }));
+    done.title = head ? head.textContent : '';
+    box.replaceWith(done);
+    if (running) setActivity(t('running'));
   }
 
   function finish(ev) {
@@ -1279,13 +1336,17 @@
     if (info && info.error) return { text: info.error, cls: 'err' };
     if (info && info.tools) {
       const read = info.tools.filter((x) => x.read);
-      const hidden = info.tools.filter((x) => !x.read);
+      const confirm = info.tools.filter((x) => x.confirm);
+      const hidden = info.tools.filter((x) => !x.read && !x.confirm);
+      const confirmText = confirm.length ? t('mcp.confirm', { names: confirm.map((x) => x.name).join(', ') }) : '';
       const title = [
         ...read.map((x) => `✓ ${x.name}${x.guessed ? ` (${t('mcp.guessed')})` : ''}${x.description ? ' · ' + x.description : ''}`),
+        confirmText,
         hidden.length ? t('mcp.hidden', { names: hidden.map((x) => x.name).join(', ') }) : '',
       ].filter(Boolean).join('\n');
-      if (!read.length) return { text: t('mcp.toolsNone', { name: s.name }), cls: 'err', title };
-      return { text: t('mcp.toolsSummary', { read: read.length, total: info.tools.length, names: read.map((x) => x.name).join(', ') }), title };
+      if (!read.length && !confirm.length) return { text: t('mcp.toolsNone', { name: s.name }), cls: 'err', title };
+      const summary = t('mcp.toolsSummary', { read: read.length, total: info.tools.length, names: read.map((x) => x.name).join(', ') });
+      return { text: confirmText ? `${summary} · ${confirmText}` : summary, title };
     }
     return { text: s.description || (s.host ? t('mcp.remote', { host: s.host }) : '') };
   }

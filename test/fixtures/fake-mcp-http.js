@@ -1,5 +1,5 @@
 'use strict';
-// Fake remote MCP server, for the tests: the same five tools as fake-mcp.js,
+// Fake remote MCP server, for the tests: the same six tools as fake-mcp.js,
 // over Streamable HTTP (POST /mcp, answers as JSON or as events) and over the
 // former HTTP+SSE transport (GET /sse, POST /messages). With a token, every
 // request without "Authorization: Bearer <token>" gets a 401.
@@ -12,6 +12,7 @@ const tools = [
   { name: 'list_clients', description: 'List the clients' },
   { name: 'create_note', description: 'Create a note' },
   { name: 'delete_note', description: 'Delete a note', annotations: { destructiveHint: true } },
+  { name: 'propose_note', description: 'Propose a note', annotations: { readOnlyHint: false, destructiveHint: false } },
 ];
 
 function answer(m, session) {
