@@ -69,6 +69,11 @@ module.exports = {
     toolsFailed: 'Could not read the tools of {name}: {error}',
   },
 
+  approve: {
+    notifyTitle: '{server} is waiting for your approval',
+    notifyBody: 'The agent wants to use "{tool}". Open Aska to allow or decline.',
+  },
+
   mcpForm: {
     invalid: 'This server cannot be saved: some fields are not valid',
     nameRequired: 'Give the server a name',
@@ -437,6 +442,17 @@ module.exports = {
       always: 'Always for this folder',
       cancel: 'Cancel',
     },
+    approve: {
+      ask: '{server} · the agent wants to use "{tool}"',
+      note: 'Nothing is sent to {server} without your approval.',
+      allow: 'Allow',
+      deny: 'Decline',
+      allowed: '{server} · "{tool}" allowed',
+      denied: '{server} · "{tool}" declined',
+      timeout: '{server} · "{tool}" declined (no answer within 5 minutes)',
+      ended: '{server} · "{tool}" not done (the request ended)',
+      status: 'Waiting for your approval',
+    },
     status: { done: 'Done', cancelled: 'Cancelled', failed: 'Failed', copied: 'Answer copied' },
     selection: {
       empty: 'No selected text: select some (or copy it), then press the shortcut again',
@@ -528,7 +544,7 @@ module.exports = {
       manage: 'Manage the MCP servers ({key:mcpPage})',
       empty: 'No MCP server found. Aska reads the ones configured in Claude Code, Codex, Copilot and Cursor, and the Aska Link apps.',
       noMatch: 'No server matches.',
-      note: 'Only the servers turned on here are given to the agent, and only their reading tools. Type @name in a message to turn one on.',
+      note: 'Only the servers turned on here are given to the agent: their reading tools, and the ones that write only with your approval, call by call. Type @name in a message to turn one on.',
       noteAll: 'The servers configured in the CLIs are loaded too ("Load only the MCP servers asked for" is off).',
       unsupported: '{agent} cannot receive MCP servers from Aska: switch to Claude, Codex or Copilot.',
       on: 'On',
@@ -542,6 +558,7 @@ module.exports = {
       toolsNone: 'No reading tool: the agent would get nothing from {name}',
       guessed: 'guessed from the name',
       hidden: 'Hidden (write): {names}',
+      confirm: 'With your approval, call by call: {names}',
       from: { aska: 'Aska', app: 'Aska Link app', claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', cursor: 'Cursor' },
       remote: 'Remote server ({host})',
       turnedOn: '{name} on for this conversation',
@@ -591,11 +608,14 @@ module.exports = {
       noTools: 'This server has no tool.',
       toolsCount: '{read} of {total} tools given to the agent (the ones that read)',
       toolRead: 'Given to the agent: it reads',
-      toolHidden: 'Not given to the agent: it writes',
+      toolHidden: 'Not given to the agent: it writes or deletes, without being marked safe',
+      toolConfirm: 'Given to the agent, but each call waits for your approval',
+      confirmTag: 'with approval',
+      toolsConfirmCount: { one: '{count} more with your approval, call by call', other: '{count} more with your approval, call by call' },
       writeTag: 'write',
       readErrors: { one: '{count} config could not be read', other: '{count} configs could not be read' },
       backToList: 'Back to the list (Esc)',
-      note: 'Aska reads the servers of Claude Code, Codex, Copilot and Cursor, and of the Aska Link apps, without changing their config. Those added here are Aska\'s own. A conversation only gets the servers turned on in it, and only their tools that read.',
+      note: 'Aska reads the servers of Claude Code, Codex, Copilot and Cursor, and of the Aska Link apps, without changing their config. Those added here are Aska\'s own. A conversation only gets the servers turned on in it, and only their tools that read, plus the ones marked as writing without destroying, each call approved by you.',
       hiddenNote: 'A hidden server is left out of the lists and of the conversations. Its config is not changed.',
     },
     mcpForm: {

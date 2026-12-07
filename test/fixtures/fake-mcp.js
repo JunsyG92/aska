@@ -1,5 +1,5 @@
 'use strict';
-// Fake MCP server (stdio, one JSON-RPC message per line), for the tests: five
+// Fake MCP server (stdio, one JSON-RPC message per line), for the tests: six
 // tools, some read-only. tools/call answers with the tool name and FAKE_SECRET.
 const tools = [
   { name: 'search_notes', description: 'Search the notes of a client', annotations: { readOnlyHint: true } },
@@ -7,6 +7,7 @@ const tools = [
   { name: 'list_clients', description: 'List the clients' },
   { name: 'create_note', description: 'Create a note' },
   { name: 'delete_note', description: 'Delete a note', annotations: { destructiveHint: true } },
+  { name: 'propose_note', description: 'Propose a note', annotations: { readOnlyHint: false, destructiveHint: false } },
 ];
 let buf = '';
 process.stdin.on('data', (d) => {

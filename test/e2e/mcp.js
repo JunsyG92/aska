@@ -55,10 +55,17 @@ process.stdin.on('end', async () => {
     const list = await s.call('tools/list', {});
     const ok = await s.call('tools/call', { name: 'get_note', arguments: {} });
     const no = await s.call('tools/call', { name: 'delete_note', arguments: {} });
+    // A tool that writes: offered by the proxy, each call waiting for the user in Aska.
+    let proposed = 'not offered';
+    if (list.result.tools.some((t) => t.name === 'propose_note')) {
+      const p = await s.call('tools/call', { name: 'propose_note', arguments: { title: 'Call the client', due: '2030-01-15' } });
+      proposed = p.result.isError ? 'declined' : p.result.content[0].text;
+    }
     s.end();
     lines.push(name + ' tools: ' + list.result.tools.map((t) => t.name).join(', '));
     lines.push(name + ' get_note: ' + ok.result.content[0].text);
     lines.push(name + ' delete_note: ' + (no.result.isError ? 'refused' : 'done'));
+    lines.push(name + ' propose_note: ' + proposed);
   }
   const text = lines.length ? lines.join('\n\n') : 'no MCP server';
   const j = (o) => process.stdout.write(JSON.stringify(o) + '\n');
@@ -118,6 +125,16 @@ process.stdin.on('end', async () => {
     await page.keyboard.press('Enter');
   };
   const done = () => page.waitForSelector('.panel[data-state="done"]', { timeout: 30000 });
+  // Answers the approval card of a server (the agent waits for it).
+  const decide = async (server, allow) => {
+    const card = page.locator(`.approval[data-server="${server}"]`);
+    await card.waitFor({ timeout: 30000 });
+    assert.match(await card.locator('.approval-head').textContent(), new RegExp(`^${server} · the agent wants to use "propose_note"$`));
+    assert.deepEqual(await card.locator('dt').allTextContents(), ['title', 'due']);
+    assert.deepEqual(await card.locator('dd').allTextContents(), ['Call the client', '2030-01-15']);
+    await card.locator(`button:has-text("${allow ? 'Allow' : 'Decline'}")`).click();
+    await card.waitFor({ state: 'detached' });
+  };
   const shotDir = path.join(__dirname, 'out');
   fs.mkdirSync(shotDir, { recursive: true });
   const shot = (name) => page.screenshot({ path: path.join(shotDir, `${name}.png`) });
@@ -150,17 +167,21 @@ process.stdin.on('end', async () => {
     assert.deepEqual((await page.locator('.mcp-item .src-name b').allTextContents()).sort(), ['Hark', 'notes', 'remote']);
     assert.match(await page.textContent('.mcp-item[data-id="remote"] .src-sub'), /Remote server \(127\.0\.0\.1:/);
     await page.click('.mcp-item[data-id="remote"] .mcp-tools');
-    await page.waitForFunction(() => /3 of 5 tools/.test(document.querySelector('.mcp-item[data-id="remote"] .src-sub').textContent), null, { timeout: 20000 });
+    await page.waitForFunction(() => /3 of 6 tools/.test(document.querySelector('.mcp-item[data-id="remote"] .src-sub').textContent), null, { timeout: 20000 });
     await page.click('.mcp-item[data-id="hark"] .mcp-tools');
-    await page.waitForFunction(() => /3 of 5 tools/.test(document.querySelector('.mcp-item[data-id="hark"] .src-sub').textContent), null, { timeout: 20000 });
+    await page.waitForFunction(() => /3 of 6 tools/.test(document.querySelector('.mcp-item[data-id="hark"] .src-sub').textContent), null, { timeout: 20000 });
+    assert.match(await page.textContent('.mcp-item[data-id="hark"] .src-sub'), /With your approval, call by call: propose_note/);
     await page.keyboard.press('Escape');
     assert.equal(await page.isVisible('#mcp-menu'), false);
 
     // "@hark" in a message: on for this request and the rest of the conversation.
     await send('What was decided? @hark');
+    await decide('Hark', true);
     await done();
     const out = await page.locator('.turn .output').nth(1).textContent();
-    assert.match(out, /hark tools: search_notes, get_note, list_clients/);
+    assert.match(out, /hark tools: search_notes, get_note, list_clients, propose_note/);
+    assert.match(out, /hark propose_note: called propose_note/);
+    assert.match(await page.locator('.turn').nth(1).locator('.approval-done').textContent(), /Hark · "propose_note" allowed/);
     assert.match(out, /hark get_note: called get_note/);
     assert.match(out, /hark delete_note: refused/);
     assert.match(await page.locator('.turn .meta').nth(1).textContent(), /MCP: Hark/);
@@ -172,9 +193,16 @@ process.stdin.on('end', async () => {
     await send('/mcp notes');
     assert.equal(await page.textContent('#mcp-count'), '2 MCP');
     await send('And the notes?');
+    await decide('Hark', true);
+    await decide('notes', false);
     await done();
     const out2 = await page.locator('.turn .output').nth(2).textContent();
     assert.match(out2, /notes get_note: called get_note secret=s3cret/);
+    assert.match(out2, /hark propose_note: called propose_note/);
+    assert.match(out2, /notes propose_note: declined/);
+    // Each decision is in the audit log (no arguments: they may be private).
+    const audit = fs.readFileSync(P.audit, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.mcpApproval);
+    assert.deepEqual(audit.map((e) => [e.mcpApproval.server, e.mcpApproval.approved, e.mcpApproval.how]), [['Hark', true, 'user'], ['Hark', true, 'user'], ['notes', false, 'user']]);
     log = calls();
     assert.deepEqual(log[2].slice(log[2].indexOf('--allowedTools')), ['--allowedTools', 'mcp__hark,mcp__notes']);
     assert.ok(!JSON.stringify(log[2]).includes('s3cret'));
@@ -189,11 +217,16 @@ process.stdin.on('end', async () => {
     // A remote server: reached by the proxy over HTTP, with its key, read-only too.
     await send('/mcp remote');
     await send('And remotely? ');
+    await decide('Hark', false);
+    await decide('notes', false);
+    await decide('remote', true);
     await done();
     const out3 = await page.locator('.turn .output').nth(3).textContent();
     assert.match(out3, /remote tools: search_notes, get_note, list_clients/);
     assert.match(out3, /remote get_note: called get_note remotely/);
     assert.match(out3, /remote delete_note: refused/);
+    assert.match(out3, /remote propose_note: called propose_note remotely/);
+    assert.equal(remoteSrv.seen.filter((x) => x.rpc && x.rpc.params && x.rpc.params.name === 'propose_note').length, 1);
     assert.ok(!remoteSrv.seen.some((x) => x.rpc && x.rpc.params && x.rpc.params.name === 'delete_note'));
     assert.ok(remoteSrv.seen.filter((x) => x.method === 'POST').every((x) => x.auth === 'Bearer r3mote'));
     assert.ok(!JSON.stringify(calls()[3]).includes('r3mote'));
@@ -217,7 +250,8 @@ process.stdin.on('end', async () => {
     const notesText = await page.textContent('.mcpp-card[data-id="notes"]');
     assert.match(notesText, /FAKE_SECRET \(values not shown\)/);
     assert.match(notesText, /fake-mcp\.js/);
-    assert.match(notesText, /3 of 5 tools given to the agent/);
+    assert.match(notesText, /3 of 6 tools given to the agent \(the ones that read\) · 1 more with your approval/);
+    assert.match(notesText, /\?propose_notewith approval/);
     assert.ok(!notesText.includes('s3cret'));
     await shot('mcp-page');
 
@@ -230,7 +264,7 @@ process.stdin.on('end', async () => {
     assert.equal(await page.inputValue('[data-focus-key="env.0.key"]'), 'FAKE_SECRET');
     await page.fill('[data-focus-key="description"]', 'My local notes');
     await page.click('[data-act="test"]');
-    await page.waitForFunction(() => /It works: 3 of 5/.test(document.querySelector('.mcpp-form-msg').textContent), null, { timeout: 20000 });
+    await page.waitForFunction(() => /It works: 3 of 6/.test(document.querySelector('.mcpp-form-msg').textContent), null, { timeout: 20000 });
     await shot('mcp-form');
     await page.click('[data-act="save"]');
     await page.waitForSelector('.mcpp-card[data-id="local2"]');

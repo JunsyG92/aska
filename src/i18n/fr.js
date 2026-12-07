@@ -67,6 +67,11 @@ module.exports = {
     toolsFailed: 'Impossible de lire les outils de {name} : {error}',
   },
 
+  approve: {
+    notifyTitle: '{server} attend votre accord',
+    notifyBody: 'L’agent veut utiliser « {tool} ». Ouvrez Aska pour autoriser ou refuser.',
+  },
+
   mcpForm: {
     invalid: 'Impossible d’enregistrer ce serveur : certains champs ne sont pas valides',
     nameRequired: 'Donnez un nom au serveur',
@@ -435,6 +440,17 @@ module.exports = {
       always: 'Toujours pour ce dossier',
       cancel: 'Annuler',
     },
+    approve: {
+      ask: '{server} · l’agent veut utiliser « {tool} »',
+      note: 'Rien n’est envoyé à {server} sans votre accord.',
+      allow: 'Autoriser',
+      deny: 'Refuser',
+      allowed: '{server} · « {tool} » autorisé',
+      denied: '{server} · « {tool} » refusé',
+      timeout: '{server} · « {tool} » refusé (pas de réponse en 5 minutes)',
+      ended: '{server} · « {tool} » non fait (la demande s’est terminée)',
+      status: 'En attente de votre accord',
+    },
     status: { done: 'Terminé', cancelled: 'Annulé', failed: 'Échec', copied: 'Réponse copiée' },
     selection: {
       empty: 'Aucun texte sélectionné : sélectionnez-en (ou copiez-le), puis refaites le raccourci',
@@ -526,7 +542,7 @@ module.exports = {
       manage: 'Gérer les serveurs MCP ({key:mcpPage})',
       empty: 'Aucun serveur MCP trouvé. Aska lit ceux configurés dans Claude Code, Codex, Copilot et Cursor, et les apps Aska Link.',
       noMatch: 'Aucun serveur ne correspond.',
-      note: 'Seuls les serveurs activés ici sont donnés à l’agent, et seulement leurs outils de lecture. Tapez @nom dans un message pour en activer un.',
+      note: 'Seuls les serveurs activés ici sont donnés à l’agent : leurs outils de lecture, et ceux qui écrivent seulement avec votre accord, appel par appel. Tapez @nom dans un message pour en activer un.',
       noteAll: 'Les serveurs configurés dans les CLI sont aussi chargés (réglage « Charger seulement les serveurs MCP demandés » coupé).',
       unsupported: '{agent} ne peut pas recevoir de serveurs MCP d’Aska : passez à Claude, Codex ou Copilot.',
       on: 'Activé',
@@ -540,6 +556,7 @@ module.exports = {
       toolsNone: 'Aucun outil de lecture : l’agent ne recevrait rien de {name}',
       guessed: 'deviné d’après le nom',
       hidden: 'Cachés (écriture) : {names}',
+      confirm: 'Avec votre accord, appel par appel : {names}',
       from: { aska: 'Aska', app: 'App Aska Link', claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', cursor: 'Cursor' },
       remote: 'Serveur distant ({host})',
       turnedOn: '{name} activé pour cette conversation',
@@ -589,11 +606,14 @@ module.exports = {
       noTools: 'Ce serveur n’a aucun outil.',
       toolsCount: '{read} outils sur {total} donnés à l’agent (ceux qui lisent)',
       toolRead: 'Donné à l’agent : il lit',
-      toolHidden: 'Pas donné à l’agent : il écrit',
+      toolHidden: 'Pas donné à l’agent : il écrit ou supprime, sans être marqué sans risque',
+      toolConfirm: 'Donné à l’agent, mais chaque appel attend votre accord',
+      confirmTag: 'avec accord',
+      toolsConfirmCount: { one: '{count} de plus avec votre accord, appel par appel', other: '{count} de plus avec votre accord, appel par appel' },
       writeTag: 'écriture',
       readErrors: { one: '{count} config illisible', other: '{count} configs illisibles' },
       backToList: 'Retour à la liste (Échap)',
-      note: 'Aska lit les serveurs de Claude Code, Codex, Copilot et Cursor, et ceux des applis Aska Link, sans toucher à leur config. Ceux ajoutés ici sont propres à Aska. Une conversation ne reçoit que les serveurs activés dans celle-ci, et seulement leurs outils de lecture.',
+      note: 'Aska lit les serveurs de Claude Code, Codex, Copilot et Cursor, et ceux des applis Aska Link, sans toucher à leur config. Ceux ajoutés ici sont propres à Aska. Une conversation ne reçoit que les serveurs activés dans celle-ci, seulement leurs outils de lecture, plus ceux marqués comme écrivant sans détruire, chaque appel validé par vous.',
       hiddenNote: 'Un serveur masqué n’apparaît plus dans les listes ni dans les conversations. Sa config n’est pas modifiée.',
     },
     mcpForm: {

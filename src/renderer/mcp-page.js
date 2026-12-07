@@ -94,8 +94,10 @@
     if (info && info.error) return { text: info.error, cls: 'err' };
     if (info && info.tools) {
       const read = info.tools.filter((x) => x.read);
-      if (!read.length) return { text: t('mcp.toolsNone', { name: s.name }), cls: 'err' };
-      return { text: t('mcp.toolsSummary', { read: read.length, total: info.tools.length, names: read.map((x) => x.name).join(', ') }) };
+      const confirm = info.tools.filter((x) => x.confirm);
+      if (!read.length && !confirm.length) return { text: t('mcp.toolsNone', { name: s.name }), cls: 'err' };
+      const summary = t('mcp.toolsSummary', { read: read.length, total: info.tools.length, names: read.map((x) => x.name).join(', ') });
+      return { text: confirm.length ? `${summary} · ${t('mcp.confirm', { names: confirm.map((x) => x.name).join(', ') })}` : summary };
     }
     return null;
   }
@@ -285,13 +287,15 @@
   function toolTable(list) {
     if (!list.length) return el('div', 'mcpp-muted', t('mcpPage.noTools'));
     const ul = el('ul', 'mcpp-tools');
-    const sorted = [...list].sort((a, b) => Number(b.read) - Number(a.read));
+    // Reading tools, then the ones approved call by call, then the ones left out.
+    const rank = (x) => (x.read ? 0 : x.confirm ? 1 : 2);
+    const sorted = [...list].sort((a, b) => rank(a) - rank(b));
     for (const x of sorted) {
-      const li = el('li', x.read ? 'read' : 'write');
-      const mark = el('span', 'mcpp-mark', x.read ? '✓' : '–');
-      mark.title = x.read ? t('mcpPage.toolRead') : t('mcpPage.toolHidden');
+      const li = el('li', x.read ? 'read' : x.confirm ? 'confirm' : 'write');
+      const mark = el('span', 'mcpp-mark', x.read ? '✓' : x.confirm ? '?' : '–');
+      mark.title = x.read ? t('mcpPage.toolRead') : x.confirm ? t('mcpPage.toolConfirm') : t('mcpPage.toolHidden');
       const name = el('code', null, x.name);
-      const tag = x.read ? (x.guessed ? badge(t('mcp.guessed'), 'muted') : null) : badge(t('mcpPage.writeTag'), 'warn');
+      const tag = x.read ? (x.guessed ? badge(t('mcp.guessed'), 'muted') : null) : x.confirm ? badge(t('mcpPage.confirmTag'), 'remote') : badge(t('mcpPage.writeTag'), 'warn');
       const desc = el('span', 'mcpp-tool-desc', x.description || '');
       li.append(mark, name);
       if (tag) li.append(tag);
@@ -300,7 +304,8 @@
     }
     const wrap = el('div');
     const read = list.filter((x) => x.read).length;
-    wrap.append(el('div', 'mcpp-muted', t('mcpPage.toolsCount', { read, total: list.length })), ul);
+    const confirm = list.filter((x) => x.confirm).length;
+    wrap.append(el('div', 'mcpp-muted', t('mcpPage.toolsCount', { read, total: list.length }) + (confirm ? ' · ' + t('mcpPage.toolsConfirmCount', { count: confirm }) : '')), ul);
     return wrap;
   }
 

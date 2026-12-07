@@ -50,6 +50,8 @@ contextBridge.exposeInMainWorld('aska', {
   listMcp: (refresh) => ipcRenderer.invoke('aska:mcp-list', { refresh: refresh === true }),
   setMcp: (id, on) => ipcRenderer.invoke('aska:mcp-set', { id, on: on === true }),
   mcpTools: (id) => ipcRenderer.invoke('aska:mcp-tools', id),
+  // The user's answer to a tool that writes, waiting in the running turn.
+  approveMcp: (rid, approved) => ipcRenderer.invoke('aska:mcp-approve', { rid: String(rid), approved: approved === true }),
   mcpDetail: (id) => ipcRenderer.invoke('aska:mcp-detail', id),
   saveMcp: (form) => ipcRenderer.invoke('aska:mcp-save', form),
   testMcp: (form) => ipcRenderer.invoke('aska:mcp-test', form),

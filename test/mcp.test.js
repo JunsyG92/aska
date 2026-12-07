@@ -303,7 +303,7 @@ test('remote servers: tool list over Streamable HTTP (JSON and events) and HTTP+
     try {
       const r = await mcp.listTools({ url: srv.url, headers: {}, transport: 'http' });
       assert.equal(r.server && r.server.name, 'fake-http', JSON.stringify(r));
-      assert.equal(r.tools.length, 5);
+      assert.equal(r.tools.length, 6);
       // The session id given at initialize goes back with the next messages, then is ended.
       const after = srv.seen.filter((x) => x.method === 'POST').slice(1);
       assert.ok(after.length && after.every((x) => x.session === 's1' && x.version === '2025-06-18'));
@@ -318,7 +318,7 @@ test('remote servers: tool list over Streamable HTTP (JSON and events) and HTTP+
     const srv = await fakeHttp.start();
     try {
       const r = await mcp.listTools({ url: srv.sseUrl, headers: {}, transport });
-      assert.equal(r.tools && r.tools.length, 5, JSON.stringify(r));
+      assert.equal(r.tools && r.tools.length, 6, JSON.stringify(r));
     } finally {
       await srv.close();
     }
@@ -329,7 +329,7 @@ test('remote servers: a key in the headers, and a server that asks for a sign-in
   const srv = await fakeHttp.start({ token: 'k3y' });
   try {
     const ok = await mcp.listTools({ url: srv.url, headers: { Authorization: 'Bearer k3y' }, transport: 'http' });
-    assert.equal(ok.tools && ok.tools.length, 5, JSON.stringify(ok));
+    assert.equal(ok.tools && ok.tools.length, 6, JSON.stringify(ok));
     const no = await mcp.listTools({ url: srv.url, headers: {}, transport: 'http' });
     assert.match(no.error, /401.*sign-in/);
     const down = await mcp.listTools({ url: 'http://127.0.0.1:9/mcp', headers: {}, transport: 'http' }, { timeoutMs: 5000 });
@@ -366,6 +366,151 @@ test('proxy: a remote server behind it, read-only too, its key from the private 
   assert.equal(code, 0);
   assert.ok(srv.seen.some((x) => x.method === 'DELETE'));
   await srv.close();
+});
+
+// ---------- tools that write, approved call by call ----------
+
+const approve = require('../src/main/mcp-approve');
+
+test('approval: only tools marked as writing without destroying can be approved', () => {
+  assert.equal(approve.isConfirmable({ annotations: { readOnlyHint: false, destructiveHint: false } }), true);
+  assert.equal(approve.isConfirmable({ annotations: { readOnlyHint: false } }), false); // destructive by default (MCP)
+  assert.equal(approve.isConfirmable({ annotations: { readOnlyHint: false, destructiveHint: true } }), false);
+  assert.equal(approve.isConfirmable({ name: 'create_note' }), false); // guessed from the name: never
+  assert.equal(approve.isConfirmable({ annotations: { readOnlyHint: true } }), false);
+  const tools = mcp.publicTools([
+    { name: 'propose', annotations: { readOnlyHint: false, destructiveHint: false } },
+    { name: 'get_x', annotations: { readOnlyHint: true } },
+    { name: 'create_x' },
+  ]);
+  assert.deepEqual(tools.map((x) => [x.name, x.read, x.confirm]), [['propose', false, true], ['get_x', true, false], ['create_x', false, false]]);
+  assert.equal(mcp.publicTools([{ name: 'p', annotations: { readOnlyHint: false, destructiveHint: false } }], { confirm: false })[0].confirm, false);
+});
+
+test('approval: the arguments as the window shows them', () => {
+  assert.deepEqual(approve.argSummary({ title: 'Call', due: null, n: 3, o: { a: 1 }, empty: '' }), [
+    { key: 'title', value: 'Call' },
+    { key: 'n', value: '3' },
+    { key: 'o', value: '{"a":1}' },
+  ]);
+  assert.equal(approve.argSummary({ t: 'x'.repeat(1000) })[0].value.length, 400);
+  const many = Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`k${i}`, i]));
+  assert.deepEqual(approve.argSummary(many).at(-1), { key: '…', value: '+3' });
+  assert.deepEqual(approve.argSummary(['a']), []);
+});
+
+test('proxy filter: a tool that writes waits for the approval, then goes through or is declined', () => {
+  const logs = [];
+  const tools = [
+    { name: 'get_note', annotations: { readOnlyHint: true } },
+    { name: 'propose_note', description: 'Propose a note', annotations: { readOnlyHint: false, destructiveHint: false } },
+    { name: 'create_note' },
+    { name: 'delete_note', annotations: { readOnlyHint: false, destructiveHint: true } },
+  ];
+  const list = (f) => {
+    f.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 'L', method: 'tools/list' }));
+    return JSON.parse(f.fromServer(JSON.stringify({ jsonrpc: '2.0', id: 'L', result: { tools } })).toClient[0]).result.tools;
+  };
+  // Without a way to ask (or "mcpWrites": "off"): hidden, as before.
+  assert.deepEqual(list(createFilter({ name: 'Hark' })).map((x) => x.name), ['get_note']);
+
+  const f = createFilter({ name: 'Hark', log: (m) => logs.push(m), confirm: true });
+  const shown = list(f);
+  assert.deepEqual(shown.map((x) => x.name), ['get_note', 'propose_note']);
+  assert.match(shown[1].description, /^Propose a note \(Aska asks the user to approve each call\.\)$/);
+  const call = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'propose_note', arguments: { title: 'x' } } };
+  let o = f.fromClient(JSON.stringify(call));
+  assert.deepEqual([o.toServer, o.toClient], [[], []]);
+  assert.equal(o.ask.length, 1);
+  assert.equal(o.ask[0].tool, 'propose_note');
+  assert.equal(o.ask[0].description, 'Propose a note');
+  const yes = f.answer(o.ask[0], true);
+  assert.deepEqual(JSON.parse(yes.toServer[0]), call);
+  const no = f.answer(o.ask[0], false);
+  assert.equal(no.toServer.length, 0);
+  assert.equal(JSON.parse(no.toClient[0]).id, 7);
+  assert.match(JSON.parse(no.toClient[0]).result.content[0].text, /did not allow "propose_note" of Hark/);
+  // Unmarked or destructive: still refused without asking.
+  for (const name of ['create_note', 'delete_note']) {
+    o = f.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name } }));
+    assert.equal(o.ask.length, 0);
+    assert.equal(JSON.parse(o.toClient[0]).result.isError, true);
+  }
+  assert.ok(logs.includes('approved: propose_note') && logs.includes('declined: propose_note'));
+});
+
+test('approval channel: the server asking is known from its token; anything else is declined', { skip: process.platform === 'win32' }, async () => {
+  const dir = tmp();
+  fs.chmodSync(dir, 0o700);
+  const sock = approve.socketPath(dir);
+  const asked = [];
+  let answer = true;
+  const srv = approve.createApprovalServer({
+    socket: sock.path,
+    servers: { tokA: 'Hark' },
+    ask: async (req) => {
+      asked.push(req);
+      if (answer === 'throw') throw new Error('boom');
+      return answer;
+    },
+  });
+  await new Promise((r) => setTimeout(r, 50));
+  try {
+    assert.equal(fs.statSync(sock.path).mode & 0o777, 0o600);
+    const req = { id: 'r1', tool: 'propose_note', description: 'd', arguments: { title: 'x' } };
+    assert.equal(await approve.askApproval({ socket: sock.path, token: 'tokA' }, req), true);
+    assert.deepEqual(asked[0], { server: 'Hark', tool: 'propose_note', description: 'd', arguments: { title: 'x' } });
+    answer = false;
+    assert.equal(await approve.askApproval({ socket: sock.path, token: 'tokA' }, { ...req, id: 'r2' }), false);
+    answer = 'throw';
+    assert.equal(await approve.askApproval({ socket: sock.path, token: 'tokA' }, { ...req, id: 'r3' }), false);
+    // A wrong token: declined, the user is not even asked.
+    assert.equal(await approve.askApproval({ socket: sock.path, token: 'tokB' }, { ...req, id: 'r4' }), false);
+    assert.equal(asked.length, 3);
+    // No answer in time: declined.
+    answer = new Promise(() => {});
+    assert.equal(await approve.askApproval({ socket: sock.path, token: 'tokA' }, { ...req, id: 'r5' }, { timeoutMs: 200 }), false);
+  } finally {
+    srv.close();
+  }
+  // Aska gone: declined.
+  assert.equal(await approve.askApproval({ socket: sock.path, token: 'tokA' }, { id: 'r6', tool: 't' }), false);
+  assert.equal(await approve.askApproval(null, { id: 'r7', tool: 't' }), false);
+  // A path too long for a socket goes to a private temporary folder.
+  const long = approve.socketPath(path.join(dir, 'x'.repeat(120)));
+  assert.ok(Buffer.byteLength(long.path) <= 100);
+  long.cleanup();
+});
+
+test('proxy: a real server behind it, a tool that writes approved then declined', { skip: process.platform === 'win32' }, async () => {
+  const dir = tmp();
+  fs.chmodSync(dir, 0o700);
+  const sock = approve.socketPath(dir);
+  const answers = [true, false];
+  const asked = [];
+  const srv = approve.createApprovalServer({ socket: sock.path, servers: { tok: 'Notes' }, ask: async (r) => (asked.push(r), answers.shift()) });
+  const spec = path.join(dir, 'spec.json');
+  write(spec, { name: 'Notes', command: process.execPath, args: [FAKE], env: {}, approve: { socket: sock.path, token: 'tok' } });
+  const child = spawn(process.execPath, [PROXY, spec], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const call = client(child);
+  try {
+    await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } });
+    const list = await call('tools/list', {});
+    assert.deepEqual(list.result.tools.map((x) => x.name), ['search_notes', 'get_note', 'list_clients', 'propose_note']);
+    const ok = await call('tools/call', { name: 'propose_note', arguments: { title: 'Call the client' } });
+    assert.equal(ok.result.content[0].text, 'called propose_note');
+    const no = await call('tools/call', { name: 'propose_note', arguments: { title: 'Again' } });
+    assert.equal(no.result.isError, true);
+    assert.deepEqual(asked.map((r) => [r.server, r.tool, r.arguments.title]), [['Notes', 'propose_note', 'Call the client'], ['Notes', 'propose_note', 'Again']]);
+  } finally {
+    child.stdin.end();
+    srv.close();
+  }
+});
+
+test('arguments per CLI: Codex waits long enough for an approval', () => {
+  const entries = [{ id: 'hark', command: 'e', args: [], env: {} }];
+  assert.ok(mcp.cliArgs('codex', entries, {}).args.includes('mcp_servers.hark.tool_timeout_sec=330'));
 });
 
 test('Aska\'s own servers: checked, values kept when left empty, renamed in place', () => {
