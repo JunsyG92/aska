@@ -713,11 +713,12 @@ kbd {
 /* ---------- settings ---------- */
 
 .settings { display: flex; flex-direction: column; }
-.panel.in-settings .tabs,
-.panel.in-settings .foot .chip,
-.panel.in-settings .status { display: none; }
-.panel.in-settings #input, .panel.in-settings #agent { opacity: 0.4; pointer-events: none; }
-.panel.in-settings .keys { margin-left: 4px; }
+.panel.in-settings .tabs, .panel.in-mcp .tabs,
+.panel.in-settings .foot .chip, .panel.in-mcp .foot .chip,
+.panel.in-settings .status, .panel.in-mcp .status { display: none; }
+.panel.in-settings #input, .panel.in-settings #agent,
+.panel.in-mcp #input, .panel.in-mcp #agent { opacity: 0.4; pointer-events: none; }
+.panel.in-settings .keys, .panel.in-mcp .keys { margin-left: 4px; }
 
 .set-tabs {
   display: flex;
@@ -1250,7 +1251,8 @@ kbd {
 .panel.wide #wide-btn .i-shrink { display: inline; }
 
 [hidden] { display: none !important; }
-.panel.wide:not(.mini) .set-body { flex: 1 1 auto; min-height: 0; max-height: none; }
+.panel.wide:not(.mini) .set-body,
+.panel.wide:not(.mini) .mcpp-body { flex: 1 1 auto; min-height: 0; max-height: none; }
 
 /* Documents sent with a message: under its bubble, on the right like it. */
 .q-att {
@@ -1423,3 +1425,149 @@ kbd {
 .approval-done { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
 .approval-done.ok::before { content: '✓ '; color: var(--ok, var(--edit)); }
 .approval-done.no::before { content: '✕ '; }
+
+/* ---------- MCP page (mcp-page.js) ---------- */
+.mcpp-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px 8px; }
+.mcpp-heading { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.mcpp-h { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); }
+.mcpp-muted { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.mcpp-muted.err, .mcpp-sub.err { color: var(--err); }
+.mcpp-search, .mcpp-input {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 13px/1 var(--font);
+  min-width: 0;
+}
+.mcpp-search { width: 210px; flex: 0 1 210px; }
+.mcpp-input { width: 100%; }
+.mcpp-input.mono { font-family: var(--mono); font-size: 12.5px; }
+textarea.mcpp-input { height: auto; padding: 6px 9px; line-height: 1.45; resize: vertical; }
+.mcpp-search:focus-visible, .mcpp-input:focus-visible { outline: 2px solid var(--agent); outline-offset: -1px; }
+.mcpp-add { display: inline-flex; align-items: center; gap: 4px; }
+.mcpp-add svg, .mcpp-icon svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.mcpp-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.mcpp-icon:hover { background: var(--surface-2); color: var(--text); }
+.mcpp-icon.danger:hover, .set-btn.danger { color: var(--err); }
+.set-btn.danger.small { background: transparent; border: 1px solid var(--err); }
+.mcpp-icon.busy svg { animation: rot 0.8s linear infinite; }
+.mcpp-icon:focus-visible, .mcpp-title:focus-visible, .mcpp-seg-btn:focus-visible { outline: 2px solid var(--agent); outline-offset: 1px; }
+.mcpp-filters { padding: 0 12px; }
+.mcpp-body {
+  max-height: 420px;
+  overflow-y: auto;
+  padding: 10px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.mcpp-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--surface);
+  transition: border-color 0.15s;
+}
+.mcpp-card.on { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.mcpp-card.is-hidden { opacity: 0.7; }
+.mcpp-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mcpp-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 4px 2px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: 13.5px/1.2 var(--font);
+  cursor: pointer;
+}
+.mcpp-title b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcpp-chev { width: 12px; height: 12px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
+.mcpp-card.open .mcpp-chev { transform: rotate(90deg); }
+.mcpp-badges { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto; min-width: 0; }
+.mcpp-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.mcpp-badge.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+.mcpp-badge.warn { background: color-mix(in srgb, var(--auto) 14%, transparent); color: var(--auto); }
+.mcpp-badge.remote { background: color-mix(in srgb, var(--read) 12%, transparent); color: var(--read); }
+.mcpp-badge.from-aska { background: color-mix(in srgb, var(--agent) 14%, transparent); color: var(--agent); }
+.mcpp-badge.muted { background: none; color: var(--faint); padding: 0 2px; }
+.mcpp-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.mcpp-sub { margin: 3px 0 0 42px; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.mcpp-detail { margin: 8px 0 2px 42px; padding-top: 8px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 6px; }
+.mcpp-conn { display: grid; gap: 3px; }
+.mcpp-kv { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px; font-size: 12px; }
+.mcpp-k { color: var(--faint); }
+.mcpp-v { color: var(--text); overflow-wrap: anywhere; }
+code.mcpp-v { font: 12px/1.4 var(--mono); }
+.mcpp-tools-head { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+.mcpp-tools-head .set-title { margin: 0; }
+.mcpp-tools { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
+.mcpp-tools li { display: flex; align-items: baseline; gap: 6px; font-size: 12px; line-height: 1.45; min-width: 0; }
+.mcpp-tools li.write { color: var(--faint); }
+.mcpp-tools code { font: 12px/1.4 var(--mono); flex: none; }
+.mcpp-tools li.read code, .mcpp-tools li.confirm code { color: var(--text); }
+.mcpp-tools li.confirm .mcpp-mark { color: var(--read); }
+.mcpp-mark { width: 12px; flex: none; text-align: center; }
+.mcpp-tools li.read .mcpp-mark { color: var(--ok); }
+.mcpp-tool-desc { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mcpp-empty { padding: 18px 0; text-align: center; color: var(--muted); }
+.mcpp-empty p { margin: 0 0 10px; }
+.mcpp-errors { font-size: 12px; color: var(--auto); }
+.mcpp-errors summary { cursor: pointer; }
+.mcpp-errors div { margin: 4px 0 0 14px; color: var(--muted); overflow-wrap: anywhere; }
+.mcpp-note.warn { font-size: 12px; color: var(--auto); }
+/* form */
+.mcpp-form { gap: 2px; }
+.mcpp-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: start; gap: 3px 14px; padding: 6px 0; }
+.mcpp-label { padding-top: 6px; color: var(--text); font-size: 13px; }
+.mcpp-row > .set-hint, .mcpp-row > .set-error { grid-column: 2; }
+.mcpp-seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--surface-2); width: max-content; }
+.mcpp-seg-btn {
+  height: 24px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  font: 500 12.5px/1 var(--font);
+  cursor: pointer;
+}
+.mcpp-seg-btn[aria-checked='true'] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.mcpp-pairs { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.mcpp-pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 4px; width: 100%; }
+.mcpp-paste { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding: 8px 10px; margin-bottom: 4px; border-radius: 10px; background: var(--surface-2); }
+.mcpp-paste textarea { background: var(--surface); }
+.mcpp-test { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.mcpp-test .set-title { display: block; }
+.panel.in-mcp #mcp-btn { color: var(--agent); }
+@media (max-width: 620px) {
+  .mcpp-row { grid-template-columns: minmax(0, 1fr); }
+  .mcpp-row > .set-hint, .mcpp-row > .set-error { grid-column: 1; }
+  .mcpp-label { padding-top: 0; }
+  .mcpp-search { width: 140px; }
+}

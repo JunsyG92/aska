@@ -81,7 +81,7 @@ test('discovery: Aska Link apps and the servers of each CLI, merged by name and 
   assert.ok(r.errors.some((e) => e.includes('mcp.json')));
   // The UI never gets the command or its environment.
   const pub = mcp.publicServer(byId.hark);
-  assert.deepEqual(Object.keys(pub).sort(), ['description', 'from', 'host', 'id', 'kind', 'name', 'transport', 'usable']);
+  assert.deepEqual(Object.keys(pub).sort(), ['description', 'editable', 'from', 'hidden', 'host', 'id', 'kind', 'name', 'transport', 'usable']);
   const notion = mcp.publicServer(byId.notion);
   assert.equal(notion.usable, true);
   assert.equal(notion.host, 'mcp.notion.com');
@@ -511,4 +511,73 @@ test('proxy: a real server behind it, a tool that writes approved then declined'
 test('arguments per CLI: Codex waits long enough for an approval', () => {
   const entries = [{ id: 'hark', command: 'e', args: [], env: {} }];
   assert.ok(mcp.cliArgs('codex', entries, {}).args.includes('mcp_servers.hark.tool_timeout_sec=330'));
+});
+
+test('Aska\'s own servers: checked, values kept when left empty, renamed in place', () => {
+  const store = require('../src/main/mcp-store');
+  const empty = { servers: {}, hidden: [] };
+  const bad = store.validate({ original: null, name: '', type: 'local', command: '', env: [{ key: '1X', value: 'v' }] }, empty);
+  assert.deepEqual(Object.keys(bad.errors).sort(), ['command', 'env', 'name']);
+  assert.ok(store.validate({ original: null, name: 'x', type: 'remote', url: 'ftp://a' }, empty).errors.url);
+  assert.ok(store.validate({ original: null, name: 'x', type: 'remote', url: 'https://a.example/mcp', headers: [{ key: 'Host', value: 'h' }] }, empty).errors.headers);
+  assert.ok(store.validate({ original: null, name: 'Notes', type: 'local', command: 'n' }, empty, { taken: new Set(['notes']) }).errors.name);
+  assert.ok(store.validate({ original: 'nope', name: 'x', type: 'local', command: 'n' }, empty).errors._);
+
+  const v = store.validate({ original: null, name: 'Notes', description: 'Mine', type: 'local', command: 'node', args: ['n.js', ''], env: [{ key: 'KEY', value: 's3cret' }, { key: '', value: '' }] }, empty);
+  assert.equal(v.errors, undefined);
+  let data = store.put(empty, v);
+  assert.deepEqual(data.servers.Notes, { description: 'Mine', command: 'node', args: ['n.js', ''], env: { KEY: 's3cret' } });
+  // The form never gets a value back; null keeps it.
+  const form = store.toForm('Notes', data.servers.Notes);
+  assert.deepEqual(form.env, [{ key: 'KEY', value: null }]);
+  const v2 = store.validate({ ...form, name: 'Notes 2' }, data);
+  data = store.put(data, v2);
+  assert.deepEqual(Object.keys(data.servers), ['Notes 2']);
+  assert.equal(data.servers['Notes 2'].env.KEY, 's3cret');
+  // A null value for a key never saved: refused.
+  assert.ok(store.validate({ ...form, env: [{ key: 'OTHER', value: null }] }, data).errors);
+  assert.deepEqual(store.remove(data, 'Notes 2').servers, {});
+
+  // Saved private, read back.
+  const file = path.join(tmp(), 'mcp.json');
+  store.save(file, store.setHidden(data, ['claude:notion'], true));
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(store.load(file).hidden, ['claude:notion']);
+});
+
+test('discovery: Aska\'s servers first, hidden ones flagged, a copy merges with its original', () => {
+  const store = require('../src/main/mcp-store');
+  const home = tmp();
+  write(path.join(home, '.claude.json'), {
+    mcpServers: {
+      notion: { type: 'http', url: 'https://mcp.notion.com/mcp', headers: { Authorization: 'Bearer ${N}' } },
+      notes: { command: 'node', args: ['notes.js'], env: { K: 'v' } },
+    },
+  });
+  const own = { servers: { mine: { command: 'mine-mcp' } }, hidden: ['claude:notion'] };
+  let r = mcp.discover({ env: {}, home, platform: 'linux', own });
+  const byId = Object.fromEntries(r.servers.map((s) => [s.id, s]));
+  assert.equal(r.servers[0].id, 'mine');
+  assert.equal(byId.mine.kind, 'aska');
+  assert.equal(mcp.publicServer(byId.mine).editable, true);
+  assert.equal(byId.notion.hidden, true);
+  assert.equal(byId.notes.hidden, false);
+
+  // "Copy into Aska": same entry, original hidden; both show as one editable server.
+  const raw = store.copyEntry(byId.notes);
+  assert.deepEqual(raw, { command: 'node', args: ['notes.js'], env: { K: 'v' } });
+  const own2 = store.put(store.setHidden(own, byId.notes.keys, true), { name: 'notes', raw, original: null });
+  r = mcp.discover({ env: {}, home, platform: 'linux', own: own2 });
+  const notes = r.servers.filter((s) => s.name === 'notes');
+  assert.equal(notes.length, 1);
+  assert.deepEqual(notes[0].from, ['aska', 'claude']);
+  assert.equal(notes[0].hidden, false);
+  // Changed afterwards: two servers, the Claude one stays hidden.
+  own2.servers.notes = { ...raw, args: ['other.js'] };
+  r = mcp.discover({ env: {}, home, platform: 'linux', own: own2 });
+  const ids = Object.fromEntries(r.servers.map((s) => [s.id, s]));
+  assert.equal(ids.notes.kind, 'aska');
+  assert.equal(ids['notes-claude'].hidden, true);
+  // A remote copy keeps where its key comes from.
+  assert.deepEqual(store.copyEntry(byId.notion), { type: 'http', url: 'https://mcp.notion.com/mcp', headers: { Authorization: 'Bearer ${N}' } });
 });

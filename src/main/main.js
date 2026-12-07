@@ -22,6 +22,7 @@ const { settingsView, validateSettings, mergeConfig } = require('./settings');
 const gnome = require('./gnome');
 const mcp = require('./mcp');
 const approve = require('./mcp-approve');
+const mcpStore = require('./mcp-store');
 const { LANGUAGES } = require('../i18n');
 const { wantsCliOutput, printCli } = require('../cli');
 const { t, getLanguage, uiStrings } = require('../i18n');
@@ -76,6 +77,8 @@ const resolvedModels = {};
 const discovered = {}; // models reported by each CLI: { cursor: { models, error } }
 // MCP servers found on the machine (Aska Link apps and the CLIs' own), see mcp.js.
 let mcpFound = { servers: [], errors: [], cliNames: {} };
+let mcpOwn = { servers: {}, hidden: [] }; // Aska's own servers and the hidden ones (mcp-store.js)
+const mcpOwnFile = () => path.join(P.configDir, 'mcp.json');
 const mcpTools = new Map(); // server id -> its tool list, once read
 const MCP_PROXY = path.join(__dirname, 'mcp-proxy.js');
 const mcpRunsDir = () => path.join(P.stateDir, 'mcp-runs');
@@ -103,14 +106,18 @@ function launchAgent(agent, argv, opts, onEvent) {
 
 function refreshMcp() {
   try {
-    mcpFound = mcp.discover({ env: process.env });
+    mcpOwn = mcpStore.load(mcpOwnFile());
+    mcpFound = mcp.discover({ env: process.env, own: mcpOwn.error ? null : mcpOwn });
+    if (mcpOwn.error) mcpFound.errors.unshift(mcpOwn.error);
   } catch (e) {
     mcpFound = { servers: [], errors: [e.message], cliNames: {} };
   }
   mcpTools.clear();
 }
 
-const mcpServer = (id) => mcpFound.servers.find((s) => s.id === id) || null;
+// A server the agents can be given: hidden ones are left out.
+const mcpServer = (id) => mcpFound.servers.find((s) => s.id === id && !s.hidden) || null;
+const mcpAny = (id) => (typeof id === 'string' ? mcpFound.servers.find((s) => s.id === id) || null : null);
 
 /** How to start a server's real command: { command, args, verbatim, env, cwd } or { error }. */
 function serverLaunch(server) {
@@ -204,7 +211,7 @@ function settleApprovals(tab) {
 // ask({ server, tool, description, arguments }) -> Promise<boolean>: the user's
 // approval for a tool that writes (see mcp-approve.js).
 function prepareMcp(agent, conv, prompt, ask) {
-  const mentioned = mcp.findMentions(prompt, mcpFound.servers);
+  const mentioned = mcp.findMentions(prompt, mcpFound.servers.filter((s) => !s.hidden));
   conv.mcp = mcp.sanitizeActive([...activeMcp(conv), ...mentioned]);
   const active = conv.mcp.map(mcpServer).filter(Boolean);
   const none = { args: [], used: [], unsupported: [], cleanup() {} };
@@ -1287,7 +1294,7 @@ function registerIpc() {
   });
   // Tools of a server, as the agent will see them: started once to ask it, then stopped.
   handle('aska:mcp-tools', async (id) => {
-    const s = typeof id === 'string' ? mcpServer(id) : null;
+    const s = mcpAny(id);
     if (!s) return { error: t('mcp.unknown', { name: String(id).slice(0, 60) }) };
     if (mcpTools.has(s.id)) return mcpTools.get(s.id);
     const l = serverLaunch(s);
@@ -1304,6 +1311,123 @@ function registerIpc() {
     const out = r.error ? { error: t('mcp.toolsFailed', { name: s.name, error: r.error }) } : { tools: mcp.publicTools(r.tools, { confirm: cfg.mcpWrites !== 'off' }) };
     if (!r.error) mcpTools.set(s.id, out);
     return out;
+  });
+  // ----- the MCP page: Aska's own servers, and the ones hidden from Aska -----
+  const saveOwn = (data) => {
+    mcpStore.save(mcpOwnFile(), data);
+    refreshMcp();
+  };
+  // In every open conversation, a server renamed or gone.
+  const renameActive = (from, to) => {
+    for (const tab of tabs.list) {
+      const conv = tab.conv;
+      if (!Array.isArray(conv.mcp) || !conv.mcp.includes(from)) continue;
+      conv.mcp = mcp.sanitizeActive(conv.mcp.map((x) => (x === from ? to : x)).filter(Boolean));
+      store.save(conv);
+    }
+  };
+  const mcpPage = (extra) => ({ ...publicState(), mcpErrors: mcpFound.errors.slice(0, 5), ...extra });
+  handle('aska:mcp-detail', (id) => {
+    const s = mcpAny(id);
+    if (!s) return { error: t('mcp.unknown', { name: String(id).slice(0, 60) }) };
+    const files = mcp.cliFiles({ env: process.env });
+    const where = {
+      aska: mcpOwnFile(),
+      app: path.join(mcp.linkDir({ env: process.env }), `${(s.keys.find((k) => k.startsWith('app:')) || 'app:').slice(4)}.json`),
+      ...files,
+    };
+    const ownName = s.cliName && s.cliName.aska;
+    return {
+      ...mcp.publicServer(s),
+      command: s.command || '',
+      args: s.args || [],
+      cwd: s.cwd || '',
+      envNames: Object.keys(s.env || {}),
+      url: s.url || '',
+      headerNames: [...Object.keys(s.headers || {}), ...Object.keys(s.envHeaders || {}), ...(s.bearerEnv ? ['Authorization'] : [])],
+      files: s.from.map((f) => ({ from: f, file: where[f] || '' })),
+      form: ownName !== undefined && mcpOwn.servers[ownName] ? mcpStore.toForm(ownName, mcpOwn.servers[ownName]) : null,
+    };
+  });
+  const checkForm = (input) => {
+    if (mcpOwn.error) return { errors: { _: mcpOwn.error } };
+    // A name may not take the id of a server of a CLI or an app still shown.
+    const taken = new Set(mcpFound.servers.filter((x) => !x.hidden && !x.from.includes('aska')).map((x) => x.id));
+    return mcpStore.validate(input, mcpOwn, { taken });
+  };
+  handle('aska:mcp-save', (input) => {
+    const v = checkForm(input);
+    if (v.errors) return { errors: v.errors };
+    const before = v.original !== null ? mcp.slug(v.original) : null;
+    try {
+      saveOwn(mcpStore.put(mcpOwn, v));
+    } catch (e) {
+      return { errors: { _: t('mcpForm.saveFailed', { error: e.message }) } };
+    }
+    const after = mcpFound.servers.find((x) => x.cliName && x.cliName.aska === v.name);
+    if (before && after && before !== after.id) renameActive(before, after.id);
+    return mcpPage({ ok: true, id: after ? after.id : mcp.slug(v.name) });
+  });
+  handle('aska:mcp-test', async (input) => {
+    const v = checkForm(input);
+    if (v.errors) return { errors: v.errors };
+    const entry = mcp.normalizeEntry(v.name, v.raw, 'aska');
+    const l = serverLaunch(entry);
+    if (l.error) return { error: l.error };
+    const r = l.url
+      ? await mcp.listTools(l)
+      : await mcp.listTools({
+        command: l.command,
+        args: l.args,
+        env: { ...sec.setEnvVar(sec.buildEnv(process.env, [], cfg.envPassthrough), 'PATH', searchPath()), ...l.env },
+        cwd: l.cwd || fsRealWorkspace(),
+        verbatim: l.verbatim,
+      });
+    return r.error ? { error: t('mcp.toolsFailed', { name: entry.name, error: r.error }) } : { tools: mcp.publicTools(r.tools, { confirm: cfg.mcpWrites !== 'off' }) };
+  });
+  handle('aska:mcp-remove', (id) => {
+    const s = mcpAny(id);
+    const ownName = s && s.cliName && s.cliName.aska;
+    if (!s || ownName === undefined) return mcpPage({ error: t('mcp.unknown', { name: String(id).slice(0, 60) }) });
+    try {
+      saveOwn(mcpStore.remove(mcpOwn, ownName));
+    } catch (e) {
+      return mcpPage({ error: t('mcpForm.saveFailed', { error: e.message }) });
+    }
+    if (!mcpServer(s.id)) renameActive(s.id, null);
+    return mcpPage({ ok: true });
+  });
+  handle('aska:mcp-hide', (req) => {
+    const s = mcpAny(req && req.id);
+    if (!s) return mcpPage({ error: t('mcp.unknown', { name: String(req && req.id).slice(0, 60) }) });
+    const keys = s.keys.filter((k) => !k.startsWith('aska:'));
+    if (!keys.length) return mcpPage({ error: t('mcpForm.hideOwn') });
+    try {
+      saveOwn(mcpStore.setHidden(mcpOwn, keys, req.hidden === true));
+    } catch (e) {
+      return mcpPage({ error: t('mcpForm.saveFailed', { error: e.message }) });
+    }
+    if (req.hidden === true) renameActive(s.id, null);
+    return mcpPage({ ok: true });
+  });
+  // A server of a CLI or an app, copied among Aska's to be changed (the original is hidden).
+  handle('aska:mcp-copy', (id) => {
+    const s = mcpAny(id);
+    if (!s || s.from.includes('aska')) return mcpPage({ error: t('mcp.unknown', { name: String(id).slice(0, 60) }) });
+    if (mcpOwn.error) return mcpPage({ error: mcpOwn.error });
+    if (Object.keys(mcpOwn.servers).length >= mcpStore.MAX_OWN) return mcpPage({ error: t('mcpForm.tooMany', { max: mcpStore.MAX_OWN }) });
+    let name = s.name;
+    for (let n = 2; mcpStore.findName(mcpOwn, name) !== null; n++) name = `${s.name} ${n}`;
+    try {
+      let data = mcpStore.setHidden(mcpOwn, s.keys, true);
+      data = mcpStore.put(data, { name, raw: mcpStore.copyEntry(s), original: null });
+      saveOwn(data);
+    } catch (e) {
+      return mcpPage({ error: t('mcpForm.saveFailed', { error: e.message }) });
+    }
+    const after = mcpFound.servers.find((x) => x.cliName && x.cliName.aska === name);
+    if (after && after.id !== s.id) renameActive(s.id, after.id);
+    return mcpPage({ ok: true, id: after ? after.id : null });
   });
   // ----- documents and links of the active tab's conversation -----
   const setSources = (conv, list) => {

@@ -10,6 +10,7 @@
   const thread = $('thread');
   const historyBox = $('history');
   const settingsBox = $('settings');
+  const mcpPageBox = $('mcp-page');
   const activity = $('activity');
   const notice = $('notice');
   const confirmBox = $('confirm');
@@ -40,7 +41,8 @@
   let warnings = [];
   let mini = false;
   let activityText = '';
-  let view = 'chat'; // 'chat' | 'history' | 'settings'
+  let view = 'chat'; // 'chat' | 'history' | 'settings' | 'mcp'
+  let wideBeforeMcp = null; // the MCP page widens the window; its size before
   let menuOpen = false;
   let srcOpen = false; // documents and links of the conversation
   let moreOpen = false; // menu of the "…" button
@@ -130,7 +132,7 @@
   // ---------- footer, status, pill ----------
 
   function setKeys() {
-    const items = view === 'settings'
+    const items = view === 'settings' || view === 'mcp'
       ? [[t('keys.esc'), t('footer.back')]]
       : srcOpen
       ? [['⏎', t('footer.add')], [t('keys.del'), t('footer.remove')], [t('keys.esc'), t('footer.close')]]
@@ -905,7 +907,7 @@
       agents: agents.map((x) => ({ id: x.id, label: x.label })),
       modes: (a ? a.modes : []).map((id) => ({ id, label: modes[id] ? modes[id].label : id })),
       models: a && a.canPickModel ? a.models : [],
-      mcp: mcpState.servers.filter((x) => x.usable).map((x) => ({ id: x.id, label: x.name, on: mcpState.active.includes(x.id) })),
+      mcp: mcpState.servers.filter((x) => x.usable && !x.hidden).map((x) => ({ id: x.id, label: x.name, on: mcpState.active.includes(x.id) })),
       custom: customCommands,
     };
   }
@@ -1304,6 +1306,7 @@
     mcpState = { servers: m.servers || [], active: m.active || [], onDemand: m.onDemand !== false };
     syncMcpChip();
     if (mcpOpen) renderMcp();
+    if (view === 'mcp') window.AskaMcpPage.render();
   }
 
   // Footer chip: the active servers (their name, or how many), in the agent's color.
@@ -1355,7 +1358,7 @@
     const needle = mcpFilter.value.trim().toLowerCase();
     const keep = mcpItems[mcpSel] ? mcpItems[mcpSel].id : null;
     // Active servers first, then the others, each group in the discovery order.
-    const all = [...mcpState.servers].sort((x, y) => Number(mcpState.active.includes(y.id)) - Number(mcpState.active.includes(x.id)));
+    const all = mcpState.servers.filter((s) => !s.hidden).sort((x, y) => Number(mcpState.active.includes(y.id)) - Number(mcpState.active.includes(x.id)));
     mcpItems = all.filter((s) => !needle || s.id.includes(needle) || s.name.toLowerCase().includes(needle) || s.description.toLowerCase().includes(needle));
     mcpList.replaceChildren(
       ...mcpItems.map((s, i) => {
@@ -1613,10 +1616,51 @@
     highlightHist(q ? 0 : Math.max(cur, 0), true);
   }
 
+  // ---------- MCP page (see mcp-page.js) ----------
+
+  // Opens or closes the page; false when a changed form keeps it open.
+  async function showMcpPage(on, { force = false } = {}) {
+    if (on) {
+      if (view === 'mcp' || mini || pendingTrust) return true;
+      if (srcOpen) closeSources(true);
+      if (mcpOpen) closeMcp(true);
+      if (moreOpen) closeMore(true);
+      if (menuOpen) closeModelMenu();
+      if (view === 'history') await showHistory(false);
+      if (view === 'settings' && !window.AskaSettings.requestClose()) return false;
+    } else {
+      if (view !== 'mcp') return true;
+      if (!force && window.AskaMcpPage.isDirty()) return false;
+    }
+    view = on ? 'mcp' : 'chat';
+    refreshPalette();
+    mcpPageBox.hidden = !on;
+    thread.hidden = on;
+    panel.classList.toggle('in-mcp', on);
+    $('mcp-btn').setAttribute('aria-pressed', String(on));
+    if (on) {
+      setStatus('');
+      // Room for the list and the forms.
+      wideBeforeMcp = wide;
+      if (!wide) setWide(true);
+      window.AskaMcpPage.show();
+      loadMcp(false);
+    } else {
+      if (wideBeforeMcp === false && wide && !wideChoice.get(convId)) setWide(false);
+      wideBeforeMcp = null;
+      scrollEnd(true);
+      input.focus();
+    }
+    syncOpen();
+    setKeys();
+    return true;
+  }
+
   // ---------- settings (see settings.js) ----------
 
   async function showSettings(on) {
     if (on && view === 'settings') return;
+    if (on && view === 'mcp' && !(await showMcpPage(false))) return;
     if (on && srcOpen) closeSources(true);
     if (on && mcpOpen) closeMcp(true);
     if (on && view === 'history') await showHistory(false);
@@ -1638,6 +1682,7 @@
   }
 
   async function showHistory(on) {
+    if (on && view === 'mcp' && !(await showMcpPage(false))) return;
     if (on && srcOpen) closeSources(true);
     if (on && mcpOpen) closeMcp(true);
     view = on ? 'history' : 'chat';
@@ -1741,6 +1786,14 @@
     if (is('togglePin') && !mini) {
       e.preventDefault();
       setPinned(!pinned, true);
+      return;
+    }
+    // MCP page: it keeps the keyboard; Esc goes back (form) or closes it.
+    if (view === 'mcp') {
+      if (e.key === 'Escape' || is('mcpPage')) {
+        e.preventDefault();
+        window.AskaMcpPage.requestClose();
+      }
       return;
     }
     // Settings: the form keeps the keyboard; Esc (or the settings shortcut) closes it.
@@ -1912,6 +1965,9 @@
     } else if (is('mcpMenu')) {
       e.preventDefault();
       openMcp();
+    } else if (is('mcpPage')) {
+      e.preventDefault();
+      showMcpPage(true);
     } else if (e.key === 'ArrowUp' && e.target === input && !input.value.slice(0, input.selectionStart).includes('\n')) {
       if (historyMove(-1)) e.preventDefault();
     } else if (e.key === 'ArrowDown' && e.target === input && histIdx !== -1) {
@@ -1953,7 +2009,22 @@
     toggleWide();
     input.focus();
   });
-  $('mcp-btn').addEventListener('click', openMcp);
+  $('mcp-btn').addEventListener('click', () => (view === 'mcp' ? window.AskaMcpPage.requestClose() : showMcpPage(true)));
+  $('mcp-manage').addEventListener('click', () => showMcpPage(true));
+  window.AskaMcpPage.init(mcpPageBox, {
+    api,
+    t,
+    tools: mcpTools,
+    state: () => ({ ...mcpState, errors: mcpErrors }),
+    agentMcp: () => { const a = agent(); return !a || a.mcp !== false; },
+    agentName: () => { const a = agent(); return a ? a.label : ''; },
+    onState: (s) => {
+      if (s && s.mcpErrors) mcpErrors = s.mcpErrors;
+      if (s && s.agents) applyState(s);
+    },
+    onMcp: (m) => { mcpErrors = m.errors || []; setMcp(m); },
+    onClose: () => showMcpPage(false, { force: true }),
+  });
   $('mcp').addEventListener('click', openMcp);
   $('mcp-filter').addEventListener('input', () => renderMcp(true));
   $('mcp-refresh').addEventListener('click', () => { loadMcp(true); $('mcp-filter').focus(); });
@@ -1989,6 +2060,7 @@
       return;
     }
     if (view === 'settings') window.AskaSettings.requestClose();
+    if (view === 'mcp') await showMcpPage(false);
     if (view === 'history') await showHistory(false);
     if (menuOpen) closeModelMenu();
     if (mcpOpen) closeMcp(true);

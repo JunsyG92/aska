@@ -31,7 +31,7 @@ driven by their official CLIs. Linux, macOS and Windows.
 - 🛡️ **Read-only by default**: the agent changes nothing until you switch modes, and never without your approval for the folder.
 - 📌 **Out of the way or always there**: a click outside hides the chat; pinned, it stays on top where you put it. Minimized to a pill, it shows you how the agent is doing.
 - 🔔 **Notified as soon as the AI answers**: a system notification (agent and start of the answer) when the chat is hidden or minimized; one click brings you back to the conversation.
-- 🔌 **MCP servers on demand**: the ones configured in Claude Code, Codex, Copilot and Cursor, plus the apps that declare themselves to Aska. A conversation starts with none; `@name` in a message (or `Ctrl+I`) turns one on, with its reading tools only.
+- 🔌 **MCP servers on demand**: the ones configured in Claude Code, Codex, Copilot and Cursor, plus the apps that declare themselves to Aska. A conversation starts with none; `@name` in a message (or `Ctrl+I`) turns one on, with its reading tools only. A full page (`Ctrl+Shift+I`) adds, edits, tests, hides and removes them.
 - 📎 **Your documents as context**: drop files or links on the window (or `Ctrl+D`, `/add`); they show above the field and their text goes to the agent with your requests.
 - ⌨️ **`/` commands**: `/model`, `/mode`, `/cd`, `/codex …` from the field, and your own prompts as commands (`/trad bonjour`).
 - 🌗 **Light or dark**, following your system theme.
@@ -180,6 +180,7 @@ The help lists the options, the shortcuts, and above all **the status of each ag
 | `Ctrl+O` | working folder (right-click the folder: back to the scratch space) |
 | `Ctrl+D` | [documents and links](#documents-and-links) given to the agent in this conversation |
 | `Ctrl+I` | [MCP servers](#mcp-servers) of the conversation |
+| `Ctrl+Shift+I` | Manage the [MCP servers](#mcp-servers): add, edit, hide |
 | `↑` / `↓` | recall a message already sent |
 | `Ctrl+Shift+C` | copy the last answer |
 | `Ctrl+R` | after denied actions: run the request again in the next mode (the button of the last answer) |
@@ -299,9 +300,14 @@ What you attach is sent to the agent's provider, like the text of your requests.
 Aska can give the agent **MCP servers** (connectors to your tools: notes, tickets, meetings, docs…), but **only the ones you ask for, conversation by conversation**: each server adds its tools to the context of every request, so loading them all would fill it for nothing.
 
 - **Where they come from**: the servers already configured in Claude Code (`~/.claude.json`), Codex (`~/.codex/config.toml`), Copilot (`~/.copilot/mcp-config.json`) and Cursor (`~/.cursor/mcp.json`), plus the **Aska Link** apps installed on the machine (see below). A server configured in several CLIs is listed once.
-- **Turning one on**: type `@name` in a message (`What was decided yesterday? @hark`), or `/mcp name`, or open the list with `Ctrl+I` (or the 🔌 chip, or **⋯**) and press `Enter` on it. It stays on for the rest of the conversation, which remembers it; the chip at the bottom shows the active ones, and each answer says which servers it had.
+- **Turning one on**: type `@name` in a message (`What was decided yesterday? @hark`), or `/mcp name`, or open the list with `Ctrl+I` (or the 🔌 chip) and press `Enter` on it. It stays on for the rest of the conversation, which remembers it; the chip at the bottom shows the active ones, and each answer says which servers it had.
 - **Reading tools, and writing only with your approval**: Aska puts its own proxy between the CLI and the server. The agent gets the tools that read: a tool counts as reading when the server marks it so (`readOnlyHint`), otherwise from its name (`get_…`, `list_…`, `search_…`, with no `create`, `delete`, `send`… in it). It also gets the tools the server **explicitly** marks as writing without destroying (`readOnlyHint: false` and `destructiveHint: false`, such as Hark's `propose_task`), but **each call waits for you**: the running answer shows the server, the tool and its arguments, with **Allow** and **Decline** (no keyboard shortcut, so a stray `Enter` cannot approve). Nothing reaches the server before you allow it; declined, or no answer within 5 minutes, or the request ended: the agent is told it was not done. Out of sight, a notification tells you the agent is waiting, and the tab is marked. Each decision is written to the audit log (server, tool, decision; not the arguments). Every other tool (destructive, or not marked) is left out of the list, and a call to one is refused without reaching the server. `→` in the list starts the server and shows which tools the agent gets. `"mcpWrites": "off"` in the configuration goes back to reading tools only.
 - **Per CLI**: Claude Code, Codex and Copilot receive exactly the servers of the conversation, and their own servers are turned off for that request (`"mcpOnDemand": false` in the configuration, or the setting, loads them too). Cursor has no option for this: it keeps its own servers, and the answer says that the ones of Aska were not given to it. Ollama has no tools.
+- **The MCP page** (`Ctrl+Shift+I`, **⋯ › MCP servers**, or ⚙ in the `Ctrl+I` list) shows every server with where it comes from, local or remote, whether it is on in the conversation, and on a click its command or address, the names of its variables and headers (never their values), the file it is configured in, and its tools (✓ given to the agent, ? given with your approval call by call, – left out). From there:
+  - **Add** a server: a local command (command, arguments, folder, environment variables) or a remote URL (transport, headers). **Paste a JSON config** fills the form from the block a server gives in its documentation (`"mcpServers": { … }`). **Test** starts it and lists its tools before saving.
+  - **Edit** or **remove** the servers added in Aska. A value of a variable or a header is never shown again: left empty, it keeps the one saved.
+  - **Hide** a server of a CLI or an app: it leaves Aska's lists and conversations, its config is not touched. **Copy into Aska** makes an editable copy of it (and hides the original), still without touching the CLI's config.
+  - The servers added in Aska are saved in `mcp.json` in Aska's configuration folder (private, in the format of the CLI configs), with the list of the hidden ones.
 - **Remote servers** (a URL rather than a command): Aska's proxy reaches them over HTTP (Streamable HTTP, or the former HTTP+SSE when the config says `"type": "sse"` or the server refuses the first), so the CLI sees a local server and the same read-only filter applies. Their key goes in the headers of their config: `"headers": { "Authorization": "Bearer ${MY_KEY}" }` (Claude Code, Copilot, Cursor; `${VAR}` is taken from Aska's environment), or `http_headers`, `env_http_headers` and `bearer_token_env_var` (Codex). The headers stay in a private file and are only sent to the server's own address (no redirect followed).
 - **Not yet**: a remote server that asks for a sign-in in the browser (OAuth, such as Notion or Linear) answers that it needs one: the CLIs keep their sign-ins to themselves, so give it a token in its headers when the service offers one. Nothing can be written through a server without your approval, call by call.
 
@@ -506,6 +512,7 @@ Linux and macOS: `~/.config/aska/config.json` (mode `600`). Windows: `%APPDATA%\
 | `pickDir` | `Ctrl+O` |
 | `sources` | `Ctrl+D` |
 | `mcpMenu` | `Ctrl+I` |
+| `mcpPage` | `Ctrl+Shift+I` |
 | `modelMenu` | `Ctrl+Shift+M` |
 | `copyAnswer` | `Ctrl+Shift+C` |
 | `rerun` | `Ctrl+R` |

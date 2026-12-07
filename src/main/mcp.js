@@ -66,7 +66,8 @@ function normalizeEntry(name, raw, from) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const id = slug(name);
   if (!id) return null;
-  const base = { id, name: String(name).slice(0, 64), from: [from], description: '' };
+  // keys: "<where>:<name as written there>", to hide a server (see discover).
+  const base = { id, name: String(name).slice(0, 64), from: [from], description: isStr(raw.description) ? raw.description.trim().slice(0, 200) : '', keys: [`${from}:${name}`] };
   if (isStr(raw.command) && raw.command.trim()) {
     return { ...base, transport: 'stdio', command: raw.command.trim(), args: strArray(raw.args) || [], env: strMap(raw.env), cwd: isStr(raw.cwd) ? raw.cwd : null };
   }
@@ -262,10 +263,13 @@ function readOwnedToml(file, readText) {
  * Returns { servers, errors, cliNames: { codex: ['name', …], … } } (cliNames: the
  * names as written in each CLI's config, to turn them off for a request).
  */
-function discover({ env = process.env, home = os.homedir(), platform = process.platform, readJson = readOwnedJson, readText = readOwnedText, listDir = (d) => fs.readdirSync(d) } = {}) {
+function discover({ env = process.env, home = os.homedir(), platform = process.platform, readJson = readOwnedJson, readText = readOwnedText, listDir = (d) => fs.readdirSync(d), own = null } = {}) {
   const errors = [];
   const found = [];
   const cliNames = { claude: [], codex: [], copilot: [], cursor: [] };
+
+  // Aska's own servers (added from its MCP page, see mcp-store.js), first.
+  if (own && own.servers) for (const s of fromMap(own.servers, 'aska')) found.push({ ...s, kind: 'aska' });
 
   // Aska Link apps.
   const dir = linkDir({ env, home, platform });
@@ -326,6 +330,7 @@ function discover({ env = process.env, home = os.homedir(), platform = process.p
     const same = byId.get(s.id);
     if (same && sig(same) === sig(s)) {
       for (const f of s.from) if (!same.from.includes(f)) same.from.push(f);
+      same.keys.push(...s.keys);
       same.cliName = same.cliName || {};
       same.cliName[s.from[0]] = s.name;
       continue;
@@ -339,6 +344,9 @@ function discover({ env = process.env, home = os.homedir(), platform = process.p
     byId.set(s.id, s);
     if (byId.size >= MAX_SERVERS) break;
   }
+  // Hidden from Aska: every place it comes from was hidden on the MCP page.
+  const hidden = new Set(own && Array.isArray(own.hidden) ? own.hidden : []);
+  for (const s of byId.values()) s.hidden = s.keys.every((k) => hidden.has(k));
   return { servers: [...byId.values()], errors, cliNames };
 }
 
@@ -353,6 +361,8 @@ function publicServer(s) {
     transport: s.transport,
     host: s.url ? new URL(s.url).host : null,
     usable: true,
+    hidden: s.hidden === true,
+    editable: s.from.includes('aska'),
   };
 }
 
