@@ -69,7 +69,7 @@
     review = null;
     render();
     setMessage(t('tasks.planning'));
-    const r = await opts.api.planTask({ goal, root: form.root.trim(), botId: form.orchestrator || undefined });
+    const r = await opts.api.planTask({ goal, root: form.root.trim(), botId: form.orchestrator || undefined, agent: (opts.agent() || {}).id });
     planning = false;
     if (r.cancelled) {
       render();
@@ -122,7 +122,7 @@
 
     const orch = el('select', 'set-select tk-orchestrator');
     orch.setAttribute('aria-label', t('tasks.orchestrator'));
-    const none = el('option', null, t('tasks.defaultAgent'));
+    const none = el('option', null, t('tasks.tabAgent', { agent: (opts.agent() || {}).label || '?' }));
     none.value = '';
     orch.append(none);
     for (const b of opts.bots()) {
@@ -281,7 +281,7 @@
     if (!subtasks.length) return setMessage(t('tasks.noneChosen'), 'err');
     if (subtasks.some((s) => !s.prompt)) return setMessage(t('tasks.promptMissing'), 'err');
     busy = true;
-    const c = await opts.api.createTask({ goal: review.plan.goal, root: review.plan.root, subtasks, orchestrator: form.orchestrator || undefined, auto: review.auto });
+    const c = await opts.api.createTask({ goal: review.plan.goal, root: review.plan.root, subtasks, orchestrator: form.orchestrator || undefined, agent: (opts.agent() || {}).id, auto: review.auto });
     if (c.error) {
       busy = false;
       return setMessage(c.error, 'err');

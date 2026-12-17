@@ -117,6 +117,7 @@ function parsePlan(answer, { root, repos, bots, max = MAX_SUBTASKS, continuable 
       sub.botId = x.bot;
     } else if (x.bot && typeof x.bot === 'object' && !Array.isArray(x.bot)) {
       const b = { ...x.bot };
+      delete b.agent; // a temporary bot runs on the task's CLI, never on one the plan picks
       // Refused commands dropped here, and said: the user sees what is left.
       if (b.allow !== undefined) {
         const r = cleanAllow(b.allow);

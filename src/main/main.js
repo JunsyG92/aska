@@ -1505,6 +1505,11 @@ function registerIpc() {
     if (!bot) return { errors: { _: t('errors.unknownBot') } };
     if (req.values && req.values.enabled === false && botBusy(id)) return { errors: { enabled: t('bots.busy', { bot: bot.label }) } };
     if (req.values && req.values.enabled === false && botInTask(id)) return { errors: { enabled: t('bots.inTask', { bot: bot.label }) } };
+    // Its CLI: not while it runs, nor while a task (approved on that CLI) uses it.
+    if (req.values && 'agent' in req.values && req.values.agent !== bot.agent) {
+      if (botBusy(id)) return { errors: { agent: t('bots.busy', { bot: bot.label }) } };
+      if (botInTask(id)) return { errors: { agent: t('bots.inTask', { bot: bot.label }) } };
+    }
     // Its shortcut: not one of Aska's, nor another bot's.
     if (req.values && typeof req.values.shortcut === 'string' && req.values.shortcut) {
       const accel = normalizeAccelerator(req.values.shortcut);
@@ -1914,6 +1919,18 @@ function botsList() {
   }).concat(Object.values(offBots).map((o) => ({ id: o.id, label: o.label, description: o.description, enabled: false })));
 }
 
+// The CLI a task works with when no bot says otherwise: the orchestrator bot's,
+// else the tab's (sent by the window), never the default agent of the settings
+// (a work task must not go to a personal CLI). A task saved before it kept its
+// CLI (no agentId) falls back on the default agent, as it did then.
+function contextAgent(botId, agentId) {
+  const b = typeof botId === 'string' && Object.hasOwn(bots, botId) ? bots[botId] : null;
+  if (b) return agents[b.agent] && agents[b.agent].binPath ? agents[b.agent] : null;
+  if (agentId === undefined || agentId === null) return draftAgent();
+  const a = typeof agentId === 'string' && Object.hasOwn(agents, agentId) ? agents[agentId] : null;
+  return a && a.binPath ? a : null;
+}
+
 // Agent of a new bot, and of the drafts: the default agent, else the first one installed.
 function draftAgent() {
   const usable = Object.values(agents).filter((a) => a.binPath);
@@ -2255,10 +2272,12 @@ function setupTaskIpc() {
   handle('aska:task-create', (input) =>
     engineOr((e) => {
       const { checkTask } = require('./tasks/check');
-      const draft = draftAgent();
-      const c = checkTask(input, { bots, agents, allowAutoMode: cfg.allowAutoMode, gitBin: e.gitBin, defaultAgent: draft ? draft.id : undefined });
+      const ctxAgent = contextAgent(input && input.orchestrator, input && input.agent);
+      if (!ctxAgent) return { error: t('errors.unknownAgent') };
+      const c = checkTask(input, { bots, agents, allowAutoMode: cfg.allowAutoMode, gitBin: e.gitBin, defaultAgent: ctxAgent.id });
       if (c.error) return c;
       const task = e.store.create(c);
+      task.agent = ctxAgent.id; // the CLI of its next waves
       // Who planned it (asked again for a next wave), and whether a wave within its rights starts by itself.
       task.orchestrator = typeof input.orchestrator === 'string' && Object.hasOwn(bots, input.orchestrator) ? input.orchestrator : null;
       task.auto = input.auto === true;
@@ -2277,10 +2296,10 @@ function setupTaskIpc() {
   // its subtasks come back with their rights, for the review.
   let planRun = null;
 
-  async function askOrchestrator({ goal, rootPath, repos, botId, wave = null, continuable = null, max }) {
+  async function askOrchestrator({ goal, rootPath, repos, botId, agentId, wave = null, continuable = null, max }) {
     if (planRun) return { error: t('tasks.planBusy') };
     const orchestrator = typeof botId === 'string' && Object.hasOwn(bots, botId) ? bots[botId] : null;
-    const agent = orchestrator ? agents[orchestrator.agent] : draftAgent();
+    const agent = contextAgent(botId, agentId);
     if (!agent || !agent.binPath) return { error: t('errors.unknownAgent') };
     const { planPrompt, parsePlan } = require('./tasks/plan');
     const publicBots = Object.values(bots).map((b) => ({ id: b.id, label: b.label, description: b.description, agent: b.agent, maxMode: b.maxMode, allow: b.allow }));
@@ -2313,8 +2332,7 @@ function setupTaskIpc() {
     // Each subtask with its rights, as the review shows them (and lets lower):
     // one whose bot cannot run is left out, and said.
     const { rightsOf } = require('./tasks/check');
-    const draft = draftAgent();
-    const ctx = { bots, agents, allowAutoMode: cfg.allowAutoMode, defaultAgent: draft ? draft.id : undefined };
+    const ctx = { bots, agents, allowAutoMode: cfg.allowAutoMode, defaultAgent: agent.id };
     const notes = [...p.plan.notes];
     const subtasks = [];
     for (const [i, s] of p.plan.subtasks.entries()) {
@@ -2363,7 +2381,7 @@ function setupTaskIpc() {
     const rootPath = realPath(root.path);
     const repos = findRepos(e.gitBin, rootPath);
     if (!repos.length) return { error: t('tasks.noRepos', { root: tilde(rootPath) }) };
-    const r = await askOrchestrator({ goal, rootPath, repos, botId: v.botId });
+    const r = await askOrchestrator({ goal, rootPath, repos, botId: v.botId, agentId: v.agent });
     if (r.error || r.cancelled) return r;
     if (!r.plan.subtasks.length) return { error: r.plan.notes.join('\n') || t('tasks.planEmpty') };
     return { plan: { goal, root: rootPath, rootLabel: tilde(rootPath), ...r.plan }, agent: r.agent };
@@ -2385,7 +2403,7 @@ function setupTaskIpc() {
     e.onUpdate(task);
     let r;
     try {
-      r = await askOrchestrator({ goal: task.goal, rootPath: task.root, repos, botId: task.orchestrator, wave: { n: next.n, max: require('./tasks/waves').MAX_WAVES, room: next.room, results }, continuable: continuable(task), max: next.room });
+      r = await askOrchestrator({ goal: task.goal, rootPath: task.root, repos, botId: task.orchestrator, agentId: task.agent, wave: { n: next.n, max: require('./tasks/waves').MAX_WAVES, room: next.room, results }, continuable: continuable(task), max: next.room });
     } finally {
       waving.delete(task.id);
     }
@@ -2421,8 +2439,9 @@ function setupTaskIpc() {
     if (next.error) return next;
     if (!Array.isArray(list) || !list.length || list.length > next.room) return { error: t('tasks.badCount', { max: next.room }) };
     const { checkTask } = require('./tasks/check');
-    const draft = draftAgent();
-    const c = checkTask({ goal: task.goal, root: task.root, subtasks: list }, { bots, agents, allowAutoMode: cfg.allowAutoMode, gitBin: e.gitBin, defaultAgent: draft ? draft.id : undefined });
+    const ctxAgent = contextAgent(task.orchestrator, task.agent);
+    if (!ctxAgent) return { error: t('errors.unknownAgent') };
+    const c = checkTask({ goal: task.goal, root: task.root, subtasks: list }, { bots, agents, allowAutoMode: cfg.allowAutoMode, gitBin: e.gitBin, defaultAgent: ctxAgent.id });
     if (c.error) return c;
     const cont = continuable(task);
     const subtasks = c.subtasks.map((s, i) => {

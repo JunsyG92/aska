@@ -31,7 +31,7 @@ process.stdin.on('end', async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const j = (o) => process.stdout.write(JSON.stringify(o) + '\n');
   if (process.env.FAKE_LOG) {
-    const entry = { args, stdin, cwd: process.cwd(), env: Object.keys(process.env) };
+    const entry = { bin: require('path').basename(process.argv[1], '.js'), args, stdin, cwd: process.cwd(), env: Object.keys(process.env) };
     require('fs').appendFileSync(process.env.FAKE_LOG, JSON.stringify(entry) + '\n');
   }
   if (mode === 'ollama') {

@@ -412,6 +412,14 @@ function saveBot(dir, values, { agents = {}, allowAutoMode = false } = {}) {
     else if (typeof v.color === 'string' && COLOR_RE.test(v.color)) raw.color = v.color.toLowerCase();
     else errors.color = t('bots.edit.color');
   }
+  // Its CLI, chosen by the user: a known one; its model, made for another CLI, goes.
+  if ('agent' in v) {
+    if (typeof v.agent !== 'string' || !Object.hasOwn(agents, v.agent)) errors.agent = t('errors.unknownAgent');
+    else if (v.agent !== raw.agent) {
+      raw.agent = v.agent;
+      if (!('model' in v)) delete raw.model;
+    }
+  }
   if ('model' in v) {
     if (v.model === '' || v.model === null) delete raw.model; // the agent's
     else if (isModel(v.model)) raw.model = v.model;
