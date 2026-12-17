@@ -223,6 +223,15 @@ test('bots: memory on or off ("memory" in bot.json), off for a new bot', () => {
   assert.ok(saveBot(dir, { memoryOn: 'no' }, { agents: AGENTS }).errors.memoryOn);
   saveBot(path.join(root, 'off'), { memoryOn: true }, { agents: AGENTS });
   assert.match(sys(load(root).bots.off), /short answers/, 'on again: the memory is back');
+  // Its CLI, chosen in the settings: a known one; the model of the old CLI goes.
+  const botJson = () => JSON.parse(fs.readFileSync(path.join(dir, 'bot.json'), 'utf8'));
+  assert.deepEqual(saveBot(dir, { model: 'opus' }, { agents: AGENTS }), {});
+  assert.deepEqual(saveBot(dir, { agent: 'codex' }, { agents: AGENTS }), {});
+  assert.deepEqual([botJson().agent, botJson().model], ['codex', undefined]);
+  assert.deepEqual(saveBot(dir, { agent: 'claude', model: 'sonnet' }, { agents: AGENTS }), {});
+  assert.deepEqual([botJson().agent, botJson().model], ['claude', 'sonnet']);
+  assert.ok(saveBot(dir, { agent: 'nope' }, { agents: AGENTS }).errors.agent);
+  assert.equal(botJson().agent, 'claude', 'refused: nothing written');
   // A sheet: off unless it asks for it.
   assert.equal(parseDraft('{"label":"A","soul":"B"}').draft.memoryOn, false);
   assert.equal(parseDraft('{"label":"A","soul":"B","memory":true}').draft.memoryOn, true);

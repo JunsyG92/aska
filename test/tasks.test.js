@@ -241,9 +241,11 @@ test('temporary bots: a copy with other rights, or a bot made for the task, chec
   // A copy: same personality, agent and look; other rights.
   const copy = checkTempBot({ copyOf: 'up', maxMode: 'edit', allow: ['git add', 'git commit'] }, 1, deps).temp;
   assert.deepEqual([copy.label, copy.agent, copy.model, copy.soul, copy.maxMode, copy.allow, copy.copyOf], ['Updater', 'codex', 'gpt-5', 'You update.', 'edit', ['git add', 'git commit'], 'up']);
-  // Made for the task: the default agent unless given.
+  // Made for the task: the task's CLI (defaultAgent: the tab's or the orchestrator's) unless given.
   const made = checkTempBot({ label: 'Node bumper', soul: 'You bump Node.', maxMode: 'edit', allow: ['npm test'], emblem: 'terminal' }, 2, deps).temp;
   assert.deepEqual([made.agent, made.avatar, made.copyOf], ['claude', { emblem: 'terminal' }, undefined]);
+  assert.equal(checkTempBot({ label: 'B', soul: 'x' }, 2, { ...deps, defaultAgent: 'copilot' }).temp.agent, 'copilot');
+  assert.equal(checkTempBot({ copyOf: 'up' }, 2, { ...deps, defaultAgent: 'copilot' }).temp.agent, 'codex', 'a copy keeps its CLI');
   const bad = (spec, re) => assert.match(checkTempBot(spec, 3, deps).error, re);
   bad({ copyOf: 'nope' }, /Subtask 3: unknown bot/);
   bad({ copyOf: 'up', allow: ['rm'] }, /Subtask 3: bot refused \(Refused: rm/);
@@ -339,7 +341,7 @@ test('plan: repositories of the folder only, unknown bots and refused commands l
     summary: 'Deux dépôts.',
     subtasks: [
       { repo: 'api', bot: 'up', mode: 'edit', instruction: 'Mets à jour Node' },
-      { repo: './services/billing/', bot: { label: 'Bumper', soul: 'Tu bumps.', maxMode: 'auto', allow: ['npm test', 'rm', 'git push --force'] }, instruction: 'Bump' },
+      { repo: './services/billing/', bot: { label: 'Bumper', soul: 'Tu bumps.', agent: 'claude', maxMode: 'auto', allow: ['npm test', 'rm', 'git push --force'] }, instruction: 'Bump' },
       { repo: '../elsewhere', bot: 'up', instruction: 'x' },
       { repo: 'api', bot: 'ghost', instruction: 'x' },
       { repo: 'api', bot: 'up', instruction: '' },
@@ -351,6 +353,7 @@ test('plan: repositories of the folder only, unknown bots and refused commands l
   assert.deepEqual(plan.subtasks[0], { repo: repos[0], prompt: 'Mets à jour Node', mode: 'edit', botId: 'up' });
   assert.equal(plan.subtasks[1].repo, repos[1]);
   assert.equal(plan.subtasks[1].bot.maxMode, 'edit', 'never autonomous from a plan');
+  assert.ok(!('agent' in plan.subtasks[1].bot), 'the plan never picks the CLI: the task’s');
   assert.deepEqual(plan.subtasks[1].bot.allow, ['npm test', 'git push --force'], 'refused ones dropped (a forced push stays denied to Claude anyway)');
   assert.equal(plan.notes.length, 4);
   assert.match(plan.notes.join('\n'), /Subtask 2: commands refused and removed \(rm\)/);

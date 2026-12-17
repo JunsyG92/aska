@@ -1623,6 +1623,13 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     assert.ok(!fs.existsSync(path.join(P.stateDir, 'tasks', tempTask.id)), 'the temporary bots go with the task');
     assert.ok(fs.existsSync(path.join(P.bots, 'auditeur', 'SOUL.md')), 'the kept one stays');
 
+    // The orchestrator without a bot: on the tab's CLI (sent by the window), never an unknown one.
+    const tabPlanFrom = calls().length;
+    await page.evaluate((root) => window.aska.planTask({ goal: 'Passer les apps à Node 26', root, agent: 'codex' }), taskRoot);
+    assert.equal(calls()[tabPlanFrom].bin, 'codex', 'the orchestrator on the tab’s CLI');
+    assert.match((await page.evaluate((root) => window.aska.planTask({ goal: 'x', root, agent: 'nope' }), taskRoot)).error, /./);
+    assert.equal(calls().length, tabPlanFrom + 1, 'unknown CLI: nothing started');
+
     // The orchestrator's plan: read-only in the folder; then created as reviewed.
     const planCallsFrom = calls().length;
     const planned = await page.evaluate((root) => window.aska.planTask({ goal: 'Passer les apps à Node 26', root }), taskRoot);

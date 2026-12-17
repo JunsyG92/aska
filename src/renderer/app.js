@@ -2024,6 +2024,7 @@
     t,
     modeLabel: (m) => (modes[m] ? modes[m].label : m),
     bots: () => bots,
+    agent, // the tab's CLI: the orchestrator's and the temporary bots' without a bot
     onState: (s) => applyState(s), // a bot kept: offered with "@" at once
     onClose: () => showBots(false),
   });

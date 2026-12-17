@@ -122,6 +122,7 @@
           label: b.label,
           description: b.description,
           color: b.color,
+          agent: b.agent,
           model: b.model,
           mode: b.mode,
           maxMode: b.maxMode,
@@ -607,13 +608,28 @@
     // picker adds the names typed by hand to that list). Every choice stays
     // visible, whatever is picked (a text field with suggestions only showed
     // the names starting like the current one).
-    const modelNames = [...new Set([...b.models, ...(d.model ? [d.model] : [])])];
+    // Another CLI chosen: only its default model until saved (the list is the current CLI's).
+    const sameAgent = d.agent === b.agent;
+    const newAgent = data.agents.find((a) => a.id === d.agent);
+    const modelNames = sameAgent ? [...new Set([...b.models, ...(d.model ? [d.model] : [])])] : [];
     const modelBox = select(
-      [{ value: '', label: t('settings.bots.modelDefault', { agent: b.agentLabel }) }, ...modelNames.map((m) => ({ value: m, label: m }))],
+      [{ value: '', label: t('settings.bots.modelDefault', { agent: sameAgent ? b.agentLabel : newAgent ? newAgent.label : d.agent }) }, ...modelNames.map((m) => ({ value: m, label: m }))],
       d.model,
       (v) => { d.model = v; }
     );
     modelBox.dataset.focusKey = 'bot-model';
+
+    // Its CLI: the installed ones, and its own even if missing.
+    const agentBox = select(
+      data.agents.filter((a) => a.available || a.id === b.agent).map((a) => ({ value: a.id, label: a.available ? a.label : `${a.label} (${t('settings.cli.unavailable')})` })),
+      d.agent,
+      (v) => {
+        d.agent = v;
+        d.model = v === b.agent ? b.model : '';
+        render();
+      }
+    );
+    agentBox.dataset.focusKey = 'bot-agent';
 
     // Maximum mode: set here by the user (a bot can never change it). Lowering
     // it brings the starting mode down with it.
@@ -786,6 +802,7 @@
         field(t('settings.bots.name'), name, { error: errs.label }),
         field(t('settings.bots.description'), description, { error: errs.description }),
         field(t('settings.bots.color'), colorBox, { error: errs.color }),
+        field(t('settings.bots.agent'), agentBox, { error: errs.agent }),
         field(t('settings.bots.model'), modelBox, { error: errs.model }),
         field(t('settings.bots.maxMode'), maxSelect, { hint: t('settings.bots.maxModeHint'), error: errs.maxMode }),
         field(t('settings.bots.mode'), modeSelect, { hint: t('settings.bots.modeHint', { max: opts.modeLabel(d.maxMode) }), error: errs.mode }),
