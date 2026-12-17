@@ -6,7 +6,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 
 const { paths, loadConfig } = require('./config');
-const { MODES, MODE_ORDER, resolveAgents, isModel, buildInvocation, canPickModel, chooseModel, grantable } = require('./agents');
+const { MODES, MODE_ORDER, resolveAgents, pathAllowed, isModel, buildInvocation, canPickModel, chooseModel, grantable } = require('./agents');
 const { ConversationStore, MAX_ANSWER } = require('./conversations');
 const { discoverModels } = require('./models');
 const src = require('./sources');
@@ -86,8 +86,35 @@ function agentEnv(agent) {
   return sec.setEnvVar(sec.buildEnv(process.env, agent.env, cfg.envPassthrough), 'PATH', searchPath());
 }
 
-// Runs an agent command (Windows: without cmd.exe for npm launchers).
+// The folders a CLI may work in, for a message: "~/perso, ~/tools", or none.
+const allowedText = (agent) => (agent.allowedPaths && agent.allowedPaths.length ? agent.allowedPaths.map(tilde).join(', ') : t('errors.noFolder'));
+
+// Why a CLI may not work in a folder (outside the folders the user allowed it),
+// or null. Aska's own empty folder holds nothing: every CLI may work there.
+function folderRefusal(agent, folder) {
+  if (typeof folder === 'string' && folder) {
+    try {
+      if (fs.realpathSync(folder) === fsRealWorkspace()) return null;
+    } catch { /* missing: refused below if the CLI has folders */ }
+  }
+  return pathAllowed(agent, folder).ok ? null : t('errors.pathNotAllowed', { agent: agent.label, path: tilde(String(folder || '')), allowed: allowedText(agent) });
+}
+
+// Why a CLI may not receive the local files among documents ([{ source }]), or null.
+function documentsRefusal(agent, loaded) {
+  for (const l of loaded) {
+    const p = l && l.source && l.source.kind === 'file' ? l.source.path : null;
+    if (p && !pathAllowed(agent, p).ok) return t('errors.docNotAllowed', { agent: agent.label, path: tilde(p), allowed: allowedText(agent) });
+  }
+  return null;
+}
+
+// Runs an agent command (Windows: without cmd.exe for npm launchers). Every run
+// goes through here: the folder the work belongs to (opts.scope, a task's
+// repository rather than its worktree; else cwd) must be allowed to the CLI.
 function launchAgent(agent, argv, opts, onEvent) {
+  const refused = folderRefusal(agent, opts.scope || opts.cwd);
+  if (refused) return { cancel() {}, done: Promise.resolve({ ok: false, reason: 'spawn-error', error: refused, durationMs: 0, stderrTail: '' }) };
   let cmd;
   try {
     cmd = buildCommand(agent.launch, argv);
@@ -936,6 +963,9 @@ function startRun(req, loaded = []) {
   const tabCwd = typeof conv.cwd === 'string' && !sec.checkWorkdir(conv.cwd, 'read').error ? conv.cwd : P.workspace;
   const dir = sec.checkWorkdir(tabCwd, mode, os.homedir(), [fsRealWorkspace()]);
   if (dir.error) return { error: dir.error };
+  // The folders the user allowed this CLI: its folder, and the files it would be sent.
+  const refused = folderRefusal(agent, dir.path) || documentsRefusal(agent, loaded);
+  if (refused) return { error: refused };
 
   // Writing to a folder requires the user's explicit approval.
   // Some CLIs (Cursor) also require vouching for the folder's content, even
@@ -2032,6 +2062,8 @@ function runScheduled({ bot, schedule }) {
   if (!agent || !agent.binPath) return refused(t('errors.agentUnavailable', { agent: bot.agent, error: agent ? agent.binError : '' }));
   const dir = sec.checkWorkdir(folder, 'read');
   if (dir.error) return refused(dir.error);
+  const notAllowed = folderRefusal(agent, dir.path);
+  if (notAllowed) return refused(notAllowed);
   // A CLI that must vouch for the folder's content (Cursor): only where it was already approved.
   if (agent.trustFlag && dir.path !== fsRealWorkspace() && !trust.isTrusted(dir.path)) return refused(t('schedules.notTrusted', { path: tilde(dir.path), agent: agent.label }));
   conv.cwd = dir.path;
@@ -2112,6 +2144,9 @@ function launchSubtask(task, s) {
   // The worktree is Aska's own folder (as the scratch space): writing there needs no other approval.
   const dir = sec.checkWorkdir(s.worktree, s.mode, os.homedir(), [fs.realpathSync(s.worktree)]);
   if (dir.error) return { error: dir.error };
+  // The folders allowed to the CLI: the repository the worktree was made from.
+  const refused = folderRefusal(agent, s.repo);
+  if (refused) return { error: refused };
   // Its agent went missing since the approval: the fallback gets neither commands nor the autonomous mode.
   const allow = bot.fallbackFor ? [] : s.allow;
   const mode = bot.fallbackFor && s.mode === 'auto' ? 'edit' : s.mode;
@@ -2134,7 +2169,7 @@ function launchSubtask(task, s) {
   const handle = launchAgent(
     agent,
     inv.argv,
-    { cwd: dir.path, stdin: inv.stdin, output: agent.output, timeoutMs: cfg.timeoutSec * 1000, maxBytes: cfg.maxOutputKb * 1024 },
+    { cwd: dir.path, scope: s.repo, stdin: inv.stdin, output: agent.output, timeoutMs: cfg.timeoutSec * 1000, maxBytes: cfg.maxOutputKb * 1024 },
     (ev) => {
       if (ev.type !== 'text' || answer.length >= MAX_ANSWER) return;
       answer += ev.text;

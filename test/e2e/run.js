@@ -2216,6 +2216,58 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     await page.keyboard.press('Escape');
     await page.waitForSelector('#settings', { state: 'hidden' });
 
+    // ---------- folders allowed per CLI (settings, CLI tab) ----------
+    const perso = path.join(home, 'perso');
+    fs.mkdirSync(perso);
+    await page.keyboard.press('Control+,');
+    await page.waitForSelector('#settings:not([hidden]) .set-section');
+    await page.click('.set-tab[data-page="cli"]');
+    const claudePaths = page.locator('textarea[data-focus-key="agentPaths.claude"]');
+    await claudePaths.fill('relative/path');
+    await page.click('.set-btn.primary');
+    await page.waitForSelector('.set-error');
+    assert.ok(!('agents' in readConfig()), 'refused: nothing written');
+    await claudePaths.fill('~/perso\n');
+    await page.click('.set-btn.primary');
+    await page.waitForFunction(() => document.querySelector('.set-message').dataset.kind === 'ok');
+    assert.deepEqual(readConfig().agents, { claude: { allowedPaths: ['~/perso'] } });
+    assert.equal(await page.isHidden('.set-btn.outline'), true, 'no "Reset all" on this page');
+    await page.waitForTimeout(250);
+    await shot('24-settings-cli-light');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#settings', { state: 'hidden' });
+    const pathCallsBefore = calls().length;
+    const noticeMatches = (re) => page.waitForFunction((src) => new RegExp(src).test(document.getElementById('notice').textContent), re.source, { timeout: 10000 })
+      .catch(async (e) => { throw new Error(`notice: ${await page.textContent('#notice')} / status: ${await page.textContent('#status')} / cwd: ${await page.textContent('#cwd-name')} (${e.message})`); });
+    // The bot's folder is outside ~/perso: refused, the CLI never starts.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('aska:new-conversation'));
+    await page.waitForFunction(() => document.querySelectorAll('.turn').length === 0);
+    await send('@projet');
+    await page.waitForFunction(() => document.getElementById('bot-name').textContent === 'Projet');
+    await send('Where am I?');
+    await noticeMatches(/may not work in .*botproject|n’a pas le droit de travailler dans .*botproject/);
+    // In ~/perso (the new conversation kept the bot's folder): allowed, but not a document from outside.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('aska:new-conversation'));
+    await page.waitForFunction(() => document.querySelectorAll('.turn').length === 0);
+    await send('/agent claude');
+    await send('/cd ~/perso');
+    await page.waitForFunction(() => /perso$/.test(document.querySelector('#cwd-name').textContent));
+    await send('/add ' + brief);
+    await page.waitForFunction(() => document.querySelector('#sources-count').textContent === '1');
+    await send('Summarize it');
+    await noticeMatches(/may not receive .*brief\.md|ne peut pas recevoir .*brief\.md/);
+    assert.equal(calls().length, pathCallsBefore, 'no CLI started');
+    // A document from ~/perso: sent.
+    fs.writeFileSync(path.join(perso, 'note.md'), 'Personal note.\n');
+    await page.locator('#attach .att-del').first().click();
+    await page.waitForFunction(() => document.querySelector('#sources-count').textContent === '');
+    await send('/add ' + path.join(perso, 'note.md'));
+    await page.waitForFunction(() => document.querySelector('#sources-count').textContent === '1');
+    await send('Summarize it');
+    await settled('done');
+    assert.equal(calls().length, pathCallsBefore + 1);
+    assert.match(calls().at(-1).stdin, /Personal note\./);
+
     // Navigation and window opening are blocked (last: Playwright then waits for
     // a navigation that will never happen).
     await page.evaluate(() => { window.open('https://example.com'); location.href = 'https://example.com'; });

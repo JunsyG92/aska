@@ -2,7 +2,11 @@
 // Agent definitions: how each CLI is invoked, and what each permission mode
 // maps to. No mode uses a CLI "bypass" flag.
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { t } = require('../i18n');
+const { within } = require('./security');
 
 // Labels and hints are read in the current language each time they are used.
 const modeInfo = (id) => ({
@@ -227,6 +231,61 @@ const isModel = (m) => typeof m === 'string' && MODEL_RE.test(m);
 
 const isStrArray = (v) => Array.isArray(v) && v.every((s) => typeof s === 'string' && !s.includes('\0'));
 
+const MAX_ALLOWED_PATHS = 20;
+
+/**
+ * The folders a CLI may work in, as the user wrote them: absolute, or starting
+ * with "~" (the home folder). Returns { paths, bad }: paths resolved and
+ * without duplicates, bad the entries refused.
+ */
+function parseAllowedPaths(list, home = os.homedir()) {
+  const paths = [];
+  const bad = [];
+  if (!Array.isArray(list)) return { paths, bad: [String(list)] };
+  for (const raw of list) {
+    const s = typeof raw === 'string' ? raw.trim() : '';
+    if (!s) {
+      if (typeof raw !== 'string') bad.push(String(raw));
+      continue;
+    }
+    let p = s;
+    if (p === '~' || p.startsWith('~/') || p.startsWith('~' + path.sep)) p = path.join(home, p.slice(1));
+    if (s.includes('\0') || !path.isAbsolute(p)) {
+      bad.push(s);
+      continue;
+    }
+    p = path.resolve(p);
+    if (!paths.includes(p)) paths.push(p);
+  }
+  if (paths.length > MAX_ALLOWED_PATHS) bad.push(...paths.splice(MAX_ALLOWED_PATHS));
+  return { paths, bad };
+}
+
+/**
+ * Whether a CLI may work on a path (its folder, or a document sent to it).
+ * allowedPaths null: everywhere; a list (even empty): only inside it. Links
+ * are followed on both sides, so a link cannot lead outside; a path that does
+ * not exist is refused.
+ * Returns { ok: true } or { ok: false, allowed }.
+ */
+function pathAllowed(agent, target) {
+  const roots = agent ? agent.allowedPaths : null;
+  if (!Array.isArray(roots)) return { ok: true };
+  const real = (p) => {
+    try {
+      return fs.realpathSync.native(p);
+    } catch {
+      return null;
+    }
+  };
+  const t0 = typeof target === 'string' && target ? real(target) : null;
+  const ok = !!t0 && roots.some((r) => {
+    const rr = real(r);
+    return !!rr && within(t0, rr);
+  });
+  return ok ? { ok: true } : { ok: false, allowed: roots };
+}
+
 /** Merges the built-in agents with the user config (integrity already checked). */
 function resolveAgents(userAgents = {}) {
   const out = {};
@@ -289,6 +348,14 @@ function resolveAgents(userAgents = {}) {
         }
         agent.extraArgs = user.extraArgs.filter((a) => !isDangerousArg(a));
       }
+    }
+    // Folders set by the user: the CLI works only there. Once some are written,
+    // an entry refused never widens the rule: none valid means nowhere.
+    agent.allowedPaths = null;
+    if (user.allowedPaths !== undefined && !(Array.isArray(user.allowedPaths) && !user.allowedPaths.length)) {
+      const a = parseAllowedPaths(user.allowedPaths);
+      if (a.bad.length) warnings.push(t('agents.allowedPathsRejected', { id, paths: a.bad.join(', '), max: MAX_ALLOWED_PATHS }));
+      agent.allowedPaths = a.paths;
     }
     out[id] = agent;
   }
@@ -368,4 +435,4 @@ function fitInvocation(build, excess, maxChars) {
   }
 }
 
-module.exports = { ALWAYS_DENIED, MODES, MODE_ORDER, BUILTIN, resolveAgents, buildInvocation, grantable, fitInvocation, isDangerousArg, isModel, canPickModel, chooseModel };
+module.exports = { MAX_ALLOWED_PATHS, parseAllowedPaths, pathAllowed, ALWAYS_DENIED, MODES, MODE_ORDER, BUILTIN, resolveAgents, buildInvocation, grantable, fitInvocation, isDangerousArg, isModel, canPickModel, chooseModel };

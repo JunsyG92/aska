@@ -17,6 +17,9 @@ module.exports = {
     unknownBot: 'Unknown bot (check ~/.aska/bots, then "aska --reload")',
     botMaxMode: '{bot} is limited to a lower mode than "{mode}" (maxMode in its bot.json)',
     agentUnavailable: '{agent}: {error}',
+    pathNotAllowed: '{agent} may not work in {path}. Its allowed folders: {allowed} (settings, CLI tab).',
+    docNotAllowed: '{agent} may not receive {path}: it is outside its allowed folders ({allowed}). Remove the document or pick another CLI.',
+    noFolder: 'none',
     unknownMode: 'Unknown mode',
     autoDisabled: 'Autonomous mode is disabled (set "allowAutoMode": true in the config to enable it)',
     invalidPrompt: 'Invalid prompt',
@@ -107,6 +110,7 @@ module.exports = {
       globalShortcut: 'Use Ctrl, Alt or Super with a letter, a digit, F1 to F24 or Space',
       gnome: 'GNOME shortcut not saved: {error}',
       sameShortcut: 'Already used to show / hide Aska',
+      allowedPaths: 'Folders refused ({paths}): absolute paths or starting with "~", {max} at most',
       botShortcutAska: 'Already one of Aska\'s shortcuts',
       botShortcutTaken: 'Already the shortcut of the bot {bot}',
       write: 'Could not save the settings: {error}',
@@ -161,6 +165,7 @@ module.exports = {
     noValidMode: 'Agent "{id}" ignored: no valid mode',
     extraArgsType: 'Agent "{id}": "extraArgs" must be a list of strings',
     argsRejected: 'Agent "{id}": arguments rejected ({args}), permissions go through the modes',
+    allowedPathsRejected: 'Agent "{id}": allowed folders refused ({paths}): absolute paths or starting with "~", {max} at most',
   },
 
   bots: {
@@ -279,6 +284,7 @@ module.exports = {
     planBusy: "A plan is already being written",
     noRepos: "No git repository in {root}",
     badAgent: "Subtask {n}: the agent of {bot} is not available",
+    pathNotAllowed: "Subtask {n}: {agent}, the CLI of {bot}, may not work in {repo} (allowed folders: {allowed})",
     badPrompt: "Subtask {n}: an instruction of 1 to {max} characters",
     badMode: "Subtask {n}: a mode up to \"{max}\" that the agent of {bot} offers (autonomous only with allowAutoMode)",
     waveNoContinue: "Subtask {n} left out: subtask {sub} has no branch to continue",
@@ -447,7 +453,14 @@ module.exports = {
     settings: {
       title: 'Settings ({key:settings})',
       label: 'Settings',
-      tabs: { general: 'General', keys: 'Shortcuts', bots: "Bots" },
+      tabs: { general: 'General', keys: 'Shortcuts', cli: 'CLI', bots: "Bots" },
+      cli: {
+        intro: 'Where each CLI may work. Empty: everywhere. With folders: it only works in them, and only receives the files attached from them; elsewhere, the request is refused, never sent to another CLI.',
+        paths: 'Allowed folders',
+        pathsHint: 'One folder per line, "~" is your home folder. Its subfolders are included.',
+        unavailable: 'not found on this computer',
+        everywhere: 'Everywhere (no folder set)',
+      },
       bots: {
         empty: "No bot in {folder} yet.",
         name: "Name",
@@ -693,7 +706,7 @@ module.exports = {
       resetDone: 'Defaults restored in the form: Save to apply them',
       unsaved: 'Unsaved changes: Esc again to discard them',
       hasErrors: 'Some values are not valid: nothing was saved',
-      fileOnly: 'Agents, their programs and the autonomous mode are set in config.json only.',
+      fileOnly: 'Agents, their programs and the autonomous mode are set in config.json only; the folders each CLI may work in, in the CLI tab.',
     },
     locale: 'en-US',
     keys: { esc: 'Esc', del: 'Del' },

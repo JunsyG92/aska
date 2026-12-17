@@ -15,6 +15,9 @@ module.exports = {
     unknownBot: 'Bot inconnu (vérifiez ~/.aska/bots, puis « aska --reload »)',
     botMaxMode: '{bot} est limité à un mode inférieur à « {mode} » (maxMode dans son bot.json)',
     agentUnavailable: '{agent} : {error}',
+    pathNotAllowed: '{agent} n’a pas le droit de travailler dans {path}. Ses dossiers autorisés : {allowed} (réglages, onglet CLI).',
+    docNotAllowed: '{agent} ne peut pas recevoir {path} : ce fichier est hors de ses dossiers autorisés ({allowed}). Retirez le document ou choisissez une autre CLI.',
+    noFolder: 'aucun',
     unknownMode: 'Mode inconnu',
     autoDisabled: 'Le mode autonome est désactivé ("allowAutoMode": true dans la configuration pour l\'activer)',
     invalidPrompt: 'Prompt invalide',
@@ -105,6 +108,7 @@ module.exports = {
       globalShortcut: 'Utilisez Ctrl, Alt ou Super avec une lettre, un chiffre, F1 à F24 ou Espace',
       gnome: 'Raccourci GNOME non enregistré : {error}',
       sameShortcut: 'Déjà utilisé pour afficher / masquer Aska',
+      allowedPaths: 'Dossiers refusés ({paths}) : chemins absolus ou commençant par « ~ », {max} au plus',
       botShortcutAska: 'Déjà un raccourci d’Aska',
       botShortcutTaken: 'Déjà le raccourci du bot {bot}',
       write: 'Impossible d’enregistrer les réglages : {error}',
@@ -159,6 +163,7 @@ module.exports = {
     noValidMode: 'Agent « {id} » ignoré : aucun mode valide',
     extraArgsType: 'Agent « {id} » : "extraArgs" doit être une liste de chaînes',
     argsRejected: 'Agent « {id} » : arguments refusés ({args}), les permissions passent par les modes',
+    allowedPathsRejected: 'Agent « {id} » : dossiers autorisés refusés ({paths}) : chemins absolus ou commençant par « ~ », {max} au plus',
   },
 
   bots: {
@@ -277,6 +282,7 @@ module.exports = {
     planBusy: "Un plan est déjà en cours d’écriture",
     noRepos: "Aucun dépôt git dans {root}",
     badAgent: "Sous-tâche {n} : l’agent de {bot} n’est pas disponible",
+    pathNotAllowed: "Sous-tâche {n} : {agent}, la CLI de {bot}, n’a pas le droit de travailler dans {repo} (dossiers autorisés : {allowed})",
     badPrompt: "Sous-tâche {n} : une consigne de 1 à {max} caractères",
     badMode: "Sous-tâche {n} : un mode jusqu’à « {max} » que l’agent de {bot} propose (autonome seulement avec allowAutoMode)",
     waveNoContinue: "Sous-tâche {n} écartée : la sous-tâche n°{sub} n’a pas de branche à poursuivre",
@@ -445,7 +451,14 @@ module.exports = {
     settings: {
       title: 'Réglages ({key:settings})',
       label: 'Réglages',
-      tabs: { general: 'Général', keys: 'Raccourcis', bots: "Bots" },
+      tabs: { general: 'Général', keys: 'Raccourcis', cli: 'CLI', bots: "Bots" },
+      cli: {
+        intro: 'Où chaque CLI peut travailler. Vide : partout. Avec des dossiers : elle ne travaille que dans ces dossiers, et ne reçoit que les fichiers joints qui en viennent ; ailleurs, la demande est refusée, jamais confiée à une autre CLI.',
+        paths: 'Dossiers autorisés',
+        pathsHint: 'Un dossier par ligne, « ~ » est votre dossier personnel. Ses sous-dossiers sont inclus.',
+        unavailable: 'introuvable sur cet ordinateur',
+        everywhere: 'Partout (aucun dossier)',
+      },
       bots: {
         empty: "Aucun bot dans {folder} pour l’instant.",
         name: "Nom",
@@ -691,7 +704,7 @@ module.exports = {
       resetDone: 'Valeurs par défaut remises dans le formulaire : Enregistrer pour les appliquer',
       unsaved: 'Modifications non enregistrées : Échap encore pour les abandonner',
       hasErrors: 'Certaines valeurs ne sont pas valides : rien n’a été enregistré',
-      fileOnly: 'Les agents, leurs programmes et le mode autonome se règlent uniquement dans config.json.',
+      fileOnly: 'Les agents, leurs programmes et le mode autonome se règlent uniquement dans config.json ; les dossiers où chaque CLI peut travailler, dans l’onglet CLI.',
     },
     locale: 'fr-FR',
     keys: { esc: 'Échap', del: 'Suppr' },

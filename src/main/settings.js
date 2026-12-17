@@ -5,17 +5,19 @@
 // Only the keys of MANAGED can be written from the window. The others
 // (agents and their binaries, extraArgs, envPassthrough, allowAutoMode,
 // maxOutputKb…) decide which programs run and with which rights: they stay
-// in the file, edited by hand.
+// in the file, edited by hand. Of the agents, only the folders each CLI may
+// work in (agentPaths: agents.<id>.allowedPaths) are set from the window.
 
 const { DEFAULTS } = require('./config');
 const { ACTIONS, DEFAULT_KEYBINDINGS, parseCombo, comboId, comboText, resolveKeybindings } = require('./keys');
 const { LANGUAGES, t } = require('../i18n');
+const { parseAllowedPaths, MAX_ALLOWED_PATHS } = require('./agents');
 
 const MANAGED = [
   'language', 'defaultAgent', 'defaultMode', 'timeoutSec',
   'alwaysOnTop', 'tray', 'shortcut', 'selectionShortcut', 'selectionBot',
   'notify', 'notifyPreview', 'notifySound', 'savePrompts',
-  'keybindings',
+  'keybindings', 'agentPaths',
 ];
 const BOOLEANS = ['alwaysOnTop', 'tray', 'notifyPreview', 'notifySound', 'savePrompts'];
 const NOTIFY = ['hidden', 'unfocused', 'never'];
@@ -48,6 +50,16 @@ function normalizeAccelerator(text) {
 const kbText = (list) => list.map(comboText);
 const sameCombos = (a, b) => a.length === b.length && a.every((x, i) => comboId(parseCombo(x)) === comboId(parseCombo(b[i])));
 
+// The folders each CLI may work in, as written in the file: { claude: ['~/perso'] }
+// (a CLI without folders is left out).
+function agentPathsOf(agents) {
+  const out = {};
+  for (const [id, a] of Object.entries(agents && typeof agents === 'object' ? agents : {})) {
+    if (a && Array.isArray(a.allowedPaths) && a.allowedPaths.length) out[id] = a.allowedPaths.filter((p) => typeof p === 'string');
+  }
+  return out;
+}
+
 /** Current values and defaults, as plain data for the window. */
 function settingsView(cfg) {
   const pick = (src) => ({
@@ -66,8 +78,9 @@ function settingsView(cfg) {
     savePrompts: src.savePrompts,
   });
   return {
-    values: { ...pick(cfg), keybindings: Object.fromEntries(ACTIONS.map((a) => [a, kbText(cfg.keybindings[a] || [])])) },
-    defaults: { ...pick(DEFAULTS), keybindings: Object.fromEntries(ACTIONS.map((a) => [a, [...DEFAULT_KEYBINDINGS[a]]])) },
+    values: { ...pick(cfg), keybindings: Object.fromEntries(ACTIONS.map((a) => [a, kbText(cfg.keybindings[a] || [])])), agentPaths: agentPathsOf(cfg.agents) },
+    // No default for the folders: "Reset all" never lifts a restriction.
+    defaults: { ...pick(DEFAULTS), keybindings: Object.fromEntries(ACTIONS.map((a) => [a, [...DEFAULT_KEYBINDINGS[a]]])), agentPaths: agentPathsOf(cfg.agents) },
   };
 }
 
@@ -146,6 +159,26 @@ function validateSettings(patch, { agentIds = [], botIds = [] } = {}) {
       values.keybindings = Object.fromEntries(Object.entries(given).map(([a, list]) => [a, list.map((x) => comboText(parseCombo(x) || { key: x }))]));
     }
   }
+  // The folders of every CLI the window knows: a CLI left out has none (works everywhere).
+  if (has('agentPaths')) {
+    const ap = patch.agentPaths;
+    if (!ap || typeof ap !== 'object' || Array.isArray(ap)) errors.agentPaths = t('settings.errors.invalid');
+    else {
+      values.agentPaths = {};
+      for (const id of agentIds) {
+        const list = Object.hasOwn(ap, id) ? ap[id] : [];
+        if (!Array.isArray(list) || !list.every((x) => typeof x === 'string')) {
+          errors[`agentPaths.${id}`] = t('settings.errors.invalid');
+          continue;
+        }
+        const written = [...new Set(list.map((x) => x.trim()).filter(Boolean))];
+        const r = parseAllowedPaths(written);
+        if (r.bad.length) errors[`agentPaths.${id}`] = t('settings.errors.allowedPaths', { paths: r.bad.join(', '), max: MAX_ALLOWED_PATHS });
+        else values.agentPaths[id] = written;
+      }
+      for (const id of Object.keys(ap)) if (!agentIds.includes(id)) errors.agentPaths = t('settings.errors.unknownAgent');
+    }
+  }
   return { values, errors };
 }
 
@@ -158,6 +191,19 @@ function mergeConfig(raw, values) {
   const out = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
   for (const [k, v] of Object.entries(values)) {
     if (!MANAGED.includes(k)) continue;
+    if (k === 'agentPaths') {
+      const agents = out.agents && typeof out.agents === 'object' && !Array.isArray(out.agents) ? { ...out.agents } : {};
+      for (const [id, list] of Object.entries(v)) {
+        const a = agents[id] && typeof agents[id] === 'object' && !Array.isArray(agents[id]) ? { ...agents[id] } : {};
+        if (list.length) a.allowedPaths = list;
+        else delete a.allowedPaths;
+        if (Object.keys(a).length) agents[id] = a;
+        else delete agents[id];
+      }
+      if (Object.keys(agents).length) out.agents = agents;
+      else delete out.agents;
+      continue;
+    }
     if (k === 'keybindings') {
       const kb = out.keybindings && typeof out.keybindings === 'object' && !Array.isArray(out.keybindings) ? { ...out.keybindings } : {};
       for (const [action, list] of Object.entries(v)) {
