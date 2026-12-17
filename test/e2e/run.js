@@ -2227,10 +2227,14 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     await page.click('.set-btn.primary');
     await page.waitForSelector('.set-error');
     assert.ok(!('agents' in readConfig()), 'refused: nothing written');
-    await claudePaths.fill('~/perso\n');
+    // Added with the folder dialog (answered here in its place).
+    await claudePaths.fill('');
+    await app.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, perso);
+    await page.click('button[aria-label^="Add a folder"][aria-label$="(Claude)"], button[aria-label^="Ajouter un dossier"][aria-label$="(Claude)"]');
+    await page.waitForFunction(() => /perso$/.test(document.querySelector('textarea[data-focus-key="agentPaths.claude"]').value));
     await page.click('.set-btn.primary');
     await page.waitForFunction(() => document.querySelector('.set-message').dataset.kind === 'ok');
-    assert.deepEqual(readConfig().agents, { claude: { allowedPaths: ['~/perso'] } });
+    assert.deepEqual(readConfig().agents, { claude: { allowedPaths: ['~' + path.sep + 'perso'] } });
     assert.equal(await page.isHidden('.set-btn.outline'), true, 'no "Reset all" on this page');
     await page.waitForTimeout(250);
     await shot('24-settings-cli-light');
@@ -2267,6 +2271,23 @@ const samePath = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b)
     await settled('done');
     assert.equal(calls().length, pathCallsBefore + 1);
     assert.match(calls().at(-1).stdin, /Personal note\./);
+    // "/agent claude" after an answer of another CLI made outside ~/perso: the history is not sent.
+    // 8 tabs at most: this one is closed, a new one opened.
+    await page.keyboard.press('Control+w');
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('aska:new-conversation'));
+    await page.waitForFunction(() => document.querySelectorAll('.turn').length === 0);
+    await send('/agent codex');
+    await send('/cd ~/botproject');
+    await page.waitForFunction(() => /botproject$/.test(document.querySelector('#cwd-name').textContent));
+    await send('Secret plans');
+    await settled('done');
+    const historyCallsBefore = calls().length;
+    await send('/agent claude');
+    await send('/cd ~/perso');
+    await page.waitForFunction(() => /perso$/.test(document.querySelector('#cwd-name').textContent));
+    await send('And now?');
+    await noticeMatches(/may not receive this conversation|ne peut pas recevoir cette conversation/);
+    assert.equal(calls().length, historyCallsBefore, 'no CLI started');
 
     // Navigation and window opening are blocked (last: Playwright then waits for
     // a navigation that will never happen).
