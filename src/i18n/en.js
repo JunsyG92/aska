@@ -19,6 +19,7 @@ module.exports = {
     agentUnavailable: '{agent}: {error}',
     pathNotAllowed: '{agent} may not work in {path}. Its allowed folders: {allowed} (settings, CLI tab).',
     docNotAllowed: '{agent} may not receive {path}: it is outside its allowed folders ({allowed}). Remove the document or pick another CLI.',
+    historyNotAllowed: '{agent} may not receive this conversation: an earlier request was made in {path}, outside its allowed folders ({allowed}). Start a new conversation or pick another CLI.',
     noFolder: 'none',
     unknownMode: 'Unknown mode',
     autoDisabled: 'Autonomous mode is disabled (set "allowAutoMode": true in the config to enable it)',
@@ -460,6 +461,7 @@ module.exports = {
         pathsHint: 'One folder per line, "~" is your home folder. Its subfolders are included.',
         unavailable: 'not found on this computer',
         everywhere: 'Everywhere (no folder set)',
+        pick: 'Add a folder…',
       },
       bots: {
         empty: "No bot in {folder} yet.",

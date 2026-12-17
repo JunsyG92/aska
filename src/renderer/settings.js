@@ -962,14 +962,26 @@
         area.spellcheck = false;
         area.dataset.focusKey = `agentPaths.${a.id}`;
         area.setAttribute('aria-label', `${t('settings.cli.paths')} (${a.label})`);
-        area.addEventListener('input', () => {
+        const sync = () => {
           const list = area.value.split('\n').map((x) => x.trim()).filter(Boolean);
           if (list.length) paths[a.id] = list;
           else delete paths[a.id];
           armedClose = false;
+        };
+        area.addEventListener('input', sync);
+        // A folder chosen in the system dialog, added to the list (saved by "Save").
+        const pick = el('button', 'set-btn small', t('settings.cli.pick'));
+        pick.type = 'button';
+        pick.addEventListener('click', async () => {
+          const r = await opts.api.pickTaskRoot((paths[a.id] || []).at(-1) || '');
+          if (r.error) return setMessage(r.error, 'err');
+          if (!r.label || (paths[a.id] || []).includes(r.label)) return;
+          area.value = [...(paths[a.id] || []), r.label].join('\n');
+          sync();
         });
+        pick.setAttribute('aria-label', `${t('settings.cli.pick')} (${a.label})`);
         const title = a.available ? a.label : `${a.label} (${t('settings.cli.unavailable')})`;
-        return section(title, field(t('settings.cli.paths'), area, { hint: t('settings.cli.pathsHint'), error: errors[`agentPaths.${a.id}`] }));
+        return section(title, field(t('settings.cli.paths'), area, { hint: t('settings.cli.pathsHint'), error: errors[`agentPaths.${a.id}`] }), pick);
       }),
       ...(errors.agentPaths ? [el('div', 'set-error', errors.agentPaths)] : []),
     ];

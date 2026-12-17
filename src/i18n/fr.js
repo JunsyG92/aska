@@ -17,6 +17,7 @@ module.exports = {
     agentUnavailable: '{agent} : {error}',
     pathNotAllowed: '{agent} n’a pas le droit de travailler dans {path}. Ses dossiers autorisés : {allowed} (réglages, onglet CLI).',
     docNotAllowed: '{agent} ne peut pas recevoir {path} : ce fichier est hors de ses dossiers autorisés ({allowed}). Retirez le document ou choisissez une autre CLI.',
+    historyNotAllowed: '{agent} ne peut pas recevoir cette conversation : une demande précédente a été faite dans {path}, hors de ses dossiers autorisés ({allowed}). Commencez une nouvelle conversation ou choisissez une autre CLI.',
     noFolder: 'aucun',
     unknownMode: 'Mode inconnu',
     autoDisabled: 'Le mode autonome est désactivé ("allowAutoMode": true dans la configuration pour l\'activer)',
@@ -458,6 +459,7 @@ module.exports = {
         pathsHint: 'Un dossier par ligne, « ~ » est votre dossier personnel. Ses sous-dossiers sont inclus.',
         unavailable: 'introuvable sur cet ordinateur',
         everywhere: 'Partout (aucun dossier)',
+        pick: 'Ajouter un dossier…',
       },
       bots: {
         empty: "Aucun bot dans {folder} pour l’instant.",

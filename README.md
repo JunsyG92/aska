@@ -329,11 +329,12 @@ Each CLI can be kept to some folders, for example a personal CLI to `~/perso` an
 
 - only works in those folders and their subfolders: a tab, a bot, a schedule or a task subtask elsewhere is refused (a subtask by the repository its worktree comes from, in the plan, before anything runs);
 - only receives the attached files that come from them;
+- only receives a conversation whose earlier requests were all made in those folders (after `/agent`, a conversation begun elsewhere by another CLI is refused: start a new one);
 - is never replaced by another CLI when it is refused.
 
 Links are followed on both sides, so a link cannot lead outside. Aska's own empty folder stays open to every CLI: it holds nothing. In `config.json`: `"agents": { "claude": { "allowedPaths": ["~/perso"] } }`; once folders are written, an entry that is not valid never widens the rule (none valid: the CLI is allowed nowhere).
 
-What this does not cover: what you type or paste, the text of a selection, and the history of a conversation sent to another CLI with `/agent`.
+The folders can be typed, or added with "Add a folder…". What this does not cover: what you type or paste, and the text of a selection.
 - A value the main process refuses (shortcut already used, reserved combo…) is shown next to its field, and nothing is saved.
 
 ## Notifications

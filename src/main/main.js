@@ -109,6 +109,15 @@ function documentsRefusal(agent, loaded) {
   return null;
 }
 
+// Why a CLI may not receive the conversation so far (after "/agent"), or null:
+// every earlier turn must come from a folder it may work in. A turn without its
+// folder (saved before Aska kept it) is refused too.
+function historyRefusal(agent, turns) {
+  if (!Array.isArray(agent.allowedPaths)) return null;
+  const out = turns.find((x) => folderRefusal(agent, x.cwd));
+  return out ? t('errors.historyNotAllowed', { agent: agent.label, path: out.cwd ? tilde(out.cwd) : '?', allowed: allowedText(agent) }) : null;
+}
+
 // Runs an agent command (Windows: without cmd.exe for npm launchers). Every run
 // goes through here: the folder the work belongs to (opts.scope, a task's
 // repository rather than its worktree; else cwd) must be allowed to the CLI.
@@ -964,7 +973,7 @@ function startRun(req, loaded = []) {
   const dir = sec.checkWorkdir(tabCwd, mode, os.homedir(), [fsRealWorkspace()]);
   if (dir.error) return { error: dir.error };
   // The folders the user allowed this CLI: its folder, and the files it would be sent.
-  const refused = folderRefusal(agent, dir.path) || documentsRefusal(agent, loaded);
+  const refused = folderRefusal(agent, dir.path) || documentsRefusal(agent, loaded) || historyRefusal(agent, conv.turns);
   if (refused) return { error: refused };
 
   // Writing to a folder requires the user's explicit approval.
@@ -1035,7 +1044,7 @@ function startRun(req, loaded = []) {
   }
 
   const thread = conv;
-  const turn = { agent: agent.id, label: agent.label, model, mode, prompt, answer: '', status: 'running', ts: new Date().toISOString() };
+  const turn = { agent: agent.id, label: agent.label, model, mode, prompt, answer: '', status: 'running', ts: new Date().toISOString(), cwd: dir.path };
   if (bot) Object.assign(turn, { bot: bot.id, botLabel: bot.label });
   if (used.length) turn.sources = used.length;
   if (topics.length) turn.topics = topics.map((x) => x.name);
@@ -2011,7 +2020,7 @@ function runScheduled({ bot, schedule }) {
   const folder = schedule.cwd || bot.cwd || P.workspace;
   const conv = store.create(folder);
   conv.scheduled = { bot: bot.id, id: schedule.id };
-  const turn = { agent: bot.agent, label: agent ? agent.label : bot.agent, model: null, mode: 'read', prompt: schedule.prompt, answer: '', status: 'running', ts: startedAt, bot: bot.id, botLabel: bot.label };
+  const turn = { agent: bot.agent, label: agent ? agent.label : bot.agent, model: null, mode: 'read', prompt: schedule.prompt, answer: '', status: 'running', ts: startedAt, bot: bot.id, botLabel: bot.label, cwd: folder };
   conv.turns.push(turn);
 
   const { factsInstruction, takeFacts } = require('./schedules');
@@ -2066,7 +2075,7 @@ function runScheduled({ bot, schedule }) {
   if (notAllowed) return refused(notAllowed);
   // A CLI that must vouch for the folder's content (Cursor): only where it was already approved.
   if (agent.trustFlag && dir.path !== fsRealWorkspace() && !trust.isTrusted(dir.path)) return refused(t('schedules.notTrusted', { path: tilde(dir.path), agent: agent.label }));
-  conv.cwd = dir.path;
+  conv.cwd = turn.cwd = dir.path;
   const { excess, canPass } = commandFit(agent);
   turn.model = modelOf(agent, bot);
   // The bot's detailed notes whose topic the request names, as in a tab.
